@@ -1,0 +1,133 @@
+features,month,MAE
+Training median (no features),1,7.4843
+Training median (no features),2,7.50156
+Training median (no features),3,7.94295
+Training median (no features),4,8.34701
+Training median (no features),5,9.25625
+Training median (no features),6,8.99737
+Training median (no features),7,8.76087
+Training median (no features),8,8.9287
+Training median (no features),9,9.73889
+Training median (no features),10,9.83432
+Training median (no features),11,9.54794
+Training median (no features),12,10.1304
+Raw (timestamp as a number),1,4.01762
+Raw (timestamp as a number),2,4.02791
+Raw (timestamp as a number),3,4.21809
+Raw (timestamp as a number),4,4.41568
+Raw (timestamp as a number),5,5.09943
+Raw (timestamp as a number),6,4.80741
+Raw (timestamp as a number),7,4.64773
+Raw (timestamp as a number),8,4.50715
+Raw (timestamp as a number),9,5.34277
+Raw (timestamp as a number),10,5.32497
+Raw (timestamp as a number),11,5.21468
+Raw (timestamp as a number),12,5.67416
+Raw + parsed calendar,1,3.24453
+Raw + parsed calendar,2,3.25517
+Raw + parsed calendar,3,3.36564
+Raw + parsed calendar,4,3.5339
+Raw + parsed calendar,5,3.94701
+Raw + parsed calendar,6,3.76983
+Raw + parsed calendar,7,3.73704
+Raw + parsed calendar,8,3.63045
+Raw + parsed calendar,9,4.19599
+Raw + parsed calendar,10,4.21857
+Raw + parsed calendar,11,4.17122
+Raw + parsed calendar,12,4.56192
+Standard engineered,1,3.18919
+Standard engineered,2,3.23265
+Standard engineered,3,3.34828
+Standard engineered,4,3.51993
+Standard engineered,5,3.88634
+Standard engineered,6,3.73821
+Standard engineered,7,3.67957
+Standard engineered,8,3.61607
+Standard engineered,9,4.12883
+Standard engineered,10,4.17438
+Standard engineered,11,4.1073
+Standard engineered,12,4.34384
+Standard filtered,1,3.84997
+Standard filtered,2,3.86418
+Standard filtered,3,3.98569
+Standard filtered,4,4.07501
+Standard filtered,5,4.6512
+Standard filtered,6,4.44081
+Standard filtered,7,4.44291
+Standard filtered,8,4.37209
+Standard filtered,9,4.93337
+Standard filtered,10,4.89957
+Standard filtered,11,4.91512
+Standard filtered,12,5.4106
+Explainable engineered,1,3.27118
+Explainable engineered,2,3.31058
+Explainable engineered,3,3.43696
+Explainable engineered,4,3.61998
+Explainable engineered,5,4.01802
+Explainable engineered,6,3.87331
+Explainable engineered,7,3.80436
+Explainable engineered,8,3.71314
+Explainable engineered,9,4.27635
+Explainable engineered,10,4.31888
+Explainable engineered,11,4.26709
+Explainable engineered,12,4.67047
+Explainable filtered,1,3.71787
+Explainable filtered,2,3.69658
+Explainable filtered,3,3.77249
+Explainable filtered,4,3.90405
+Explainable filtered,5,4.4452
+Explainable filtered,6,4.19441
+Explainable filtered,7,4.17786
+Explainable filtered,8,4.0525
+Explainable filtered,9,4.72211
+Explainable filtered,10,4.72759
+Explainable filtered,11,4.70429
+Explainable filtered,12,5.17938
+Formula: typical x slowdowns (no model),1,3.57052
+Formula: typical x slowdowns (no model),2,3.58669
+Formula: typical x slowdowns (no model),3,3.69882
+Formula: typical x slowdowns (no model),4,3.87768
+Formula: typical x slowdowns (no model),5,4.41484
+Formula: typical x slowdowns (no model),6,4.20818
+Formula: typical x slowdowns (no model),7,4.1642
+Formula: typical x slowdowns (no model),8,4.08153
+Formula: typical x slowdowns (no model),9,4.68573
+Formula: typical x slowdowns (no model),10,4.70571
+Formula: typical x slowdowns (no model),11,4.70048
+Formula: typical x slowdowns (no model),12,5.13836
+Log-linear model (9 coefficients),1,3.56395
+Log-linear model (9 coefficients),2,3.59176
+Log-linear model (9 coefficients),3,3.70681
+Log-linear model (9 coefficients),4,3.88265
+Log-linear model (9 coefficients),5,4.38348
+Log-linear model (9 coefficients),6,4.18556
+Log-linear model (9 coefficients),7,4.13454
+Log-linear model (9 coefficients),8,4.07036
+Log-linear model (9 coefficients),9,4.64623
+Log-linear model (9 coefficients),10,4.67586
+Log-linear model (9 coefficients),11,4.66262
+Log-linear model (9 coefficients),12,5.09529
+"Formula: typical x slowdowns (no model), filtered",1,3.81627
+"Formula: typical x slowdowns (no model), filtered",2,3.81028
+"Formula: typical x slowdowns (no model), filtered",3,3.89679
+"Formula: typical x slowdowns (no model), filtered",4,4.05593
+"Formula: typical x slowdowns (no model), filtered",5,4.63182
+"Formula: typical x slowdowns (no model), filtered",6,4.35207
+"Formula: typical x slowdowns (no model), filtered",7,4.32704
+"Formula: typical x slowdowns (no model), filtered",8,4.20551
+"Formula: typical x slowdowns (no model), filtered",9,4.96371
+"Formula: typical x slowdowns (no model), filtered",10,4.98435
+"Formula: typical x slowdowns (no model), filtered",11,4.97587
+"Formula: typical x slowdowns (no model), filtered",12,5.45835
+"Log-linear model (2 coefficients), filtered",1,3.89394
+"Log-linear model (2 coefficients), filtered",2,3.8676
+"Log-linear model (2 coefficients), filtered",3,3.93846
+"Log-linear model (2 coefficients), filtered",4,4.07472
+"Log-linear model (2 coefficients), filtered",5,4.60552
+"Log-linear model (2 coefficients), filtered",6,4.33766
+"Log-linear model (2 coefficients), filtered",7,4.34032
+"Log-linear model (2 coefficients), filtered",8,4.22716
+"Log-linear model (2 coefficients), filtered",9,4.92632
+"Log-linear model (2 coefficients), filtered",10,4.94757
+"Log-linear model (2 coefficients), filtered",11,4.9558
+"Log-linear model (2 coefficients), filtered",12,5.41579

@@ -1,0 +1,66 @@
+release,feature,shap_share
+Raw,route_typical_min,0.595433
+Raw,hour_week_slowdown,0.164941
+Raw,month_slowdown,0.0592104
+Raw,rate_code,0.0400107
+Raw,route_familiarity_log,0.0390459
+Raw,borough_pair,0.0376641
+Raw,rush_hour,0.0157029
+Raw,night,0.0108112
+Raw,airport_trip,0.00966358
+Raw,holiday,0.00920078
+Raw,weekend,0.00850934
+Raw,passenger_count,0.00573073
+Raw,same_zone,0.0040771
+"Hour, zone, k=5",route_typical_min,0.530761
+"Hour, zone, k=5",hour_week_slowdown,0.149026
+"Hour, zone, k=5",route_familiarity_log,0.103323
+"Hour, zone, k=5",month_slowdown,0.0636212
+"Hour, zone, k=5",borough_pair,0.0493122
+"Hour, zone, k=5",rate_code,0.039726
+"Hour, zone, k=5",night,0.0163819
+"Hour, zone, k=5",rush_hour,0.0147641
+"Hour, zone, k=5",passenger_count,0.00990405
+"Hour, zone, k=5",weekend,0.00892271
+"Hour, zone, k=5",holiday,0.00683323
+"Hour, zone, k=5",same_zone,0.00373344
+"Hour, zone, k=5",airport_trip,0.00369111
+"3 hours, zone, k=5",route_typical_min,0.565432
+"3 hours, zone, k=5",hour_week_slowdown,0.164283
+"3 hours, zone, k=5",route_familiarity_log,0.0777073
+"3 hours, zone, k=5",month_slowdown,0.0652373
+"3 hours, zone, k=5",borough_pair,0.0488812
+"3 hours, zone, k=5",rate_code,0.030594
+"3 hours, zone, k=5",passenger_count,0.00914164
+"3 hours, zone, k=5",holiday,0.00880533
+"3 hours, zone, k=5",rush_hour,0.00754764
+"3 hours, zone, k=5",weekend,0.00700428
+"3 hours, zone, k=5",night,0.00635271
+"3 hours, zone, k=5",airport_trip,0.0061653
+"3 hours, zone, k=5",same_zone,0.00284833
+"6 hours, zone, k=10",route_typical_min,0.57005
+"6 hours, zone, k=10",hour_week_slowdown,0.136435
+"6 hours, zone, k=10",route_familiarity_log,0.0867769
+"6 hours, zone, k=10",month_slowdown,0.0660567
+"6 hours, zone, k=10",borough_pair,0.0522786
+"6 hours, zone, k=10",rate_code,0.0341489
+"6 hours, zone, k=10",passenger_count,0.0103596
+"6 hours, zone, k=10",weekend,0.00921794
+"6 hours, zone, k=10",holiday,0.00841476
+"6 hours, zone, k=10",rush_hour,0.00813715
+"6 hours, zone, k=10",night,0.00795642
+"6 hours, zone, k=10",airport_trip,0.00752173
+"6 hours, zone, k=10",same_zone,0.00264621
+"3 hours, borough, k=5",borough_pair,0.489449
+"3 hours, borough, k=5",rate_code,0.175022
+"3 hours, borough, k=5",hour_week_slowdown,0.15082
+"3 hours, borough, k=5",month_slowdown,0.0495848
+"3 hours, borough, k=5",route_typical_min,0.0357307
+"3 hours, borough, k=5",route_familiarity_log,0.0269833
+"3 hours, borough, k=5",passenger_count,0.0261436
+"3 hours, borough, k=5",weekend,0.0176412
+"3 hours, borough, k=5",holiday,0.00946785
+"3 hours, borough, k=5",night,0.00824037
+"3 hours, borough, k=5",rush_hour,0.00728066
+"3 hours, borough, k=5",same_zone,0.00363641
+"3 hours, borough, k=5",airport_trip,0

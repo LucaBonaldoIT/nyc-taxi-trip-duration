@@ -1,0 +1,12 @@
+dimension,check,rows,total,rows_pct
+completeness,"passenger_count, RatecodeID, store_and_fwd_flag, congestion_surcharge, Airport_fee missing together",4091232,41169720,9.93748
+consistency,dropoff not after pickup,13510,41169720,0.0328154
+uniqueness,exact duplicate rows,4,41169720,9.71588e-06
+uniqueness,reversal records duplicating a charged trip,531815,41169720,1.29176
+timeliness,pickup outside the file's month,420,41169720,0.00102017
+semantic validity,zero trip distance,776305,41169720,1.88562
+semantic validity,negative fare amount,731024,41169720,1.77564
+semantic validity,zero passengers,401354,41169720,0.974877
+semantic validity,rate code 99 (unknown),466974,41169720,1.13427
+accuracy (plausibility),duration over 120 minutes,41855,41169720,0.101665
+accuracy (plausibility),distance over 100 miles,1613,41169720,0.00391793

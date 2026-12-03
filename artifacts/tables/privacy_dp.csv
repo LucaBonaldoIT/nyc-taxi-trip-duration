@@ -1,0 +1,27 @@
+inputs,coefficients,model,epsilon,seed,MAE,RMSE,R2
+all explainable,9,Ordinary least squares,,,4.24197,6.89222,0.735141
+all explainable,9,DP linear regression,0.01,0,59.6426,74.8777,-30.2608
+all explainable,9,DP linear regression,0.01,1,43.1732,60.3095,-19.28
+all explainable,9,DP linear regression,0.01,2,57.2388,72.9437,-28.6668
+all explainable,9,DP linear regression,0.1,0,4.45731,7.10175,0.718793
+all explainable,9,DP linear regression,0.1,1,4.27563,6.89755,0.734731
+all explainable,9,DP linear regression,0.1,2,4.32351,7.03198,0.724291
+all explainable,9,DP linear regression,1,0,4.24297,6.88883,0.735402
+all explainable,9,DP linear regression,1,1,4.24337,6.89033,0.735287
+all explainable,9,DP linear regression,1,2,4.24276,6.89915,0.734609
+all explainable,9,DP linear regression,10,0,4.2419,6.89169,0.735182
+all explainable,9,DP linear regression,10,1,4.24209,6.89201,0.735157
+all explainable,9,DP linear regression,10,2,4.24197,6.89284,0.735094
+filtered,2,Ordinary least squares,,,4.4863,7.252,0.706768
+filtered,2,DP linear regression,0.01,0,4.49996,7.3039,0.702556
+filtered,2,DP linear regression,0.01,1,4.49551,7.25524,0.706506
+filtered,2,DP linear regression,0.01,2,4.49448,7.2398,0.707754
+filtered,2,DP linear regression,0.1,0,4.48619,7.25529,0.706502
+filtered,2,DP linear regression,0.1,1,4.48688,7.25194,0.706773
+filtered,2,DP linear regression,0.1,2,4.4869,7.25034,0.706902
+filtered,2,DP linear regression,1,0,4.48628,7.25231,0.706743
+filtered,2,DP linear regression,1,1,4.48636,7.25199,0.706769
+filtered,2,DP linear regression,1,2,4.48636,7.25183,0.706782
+filtered,2,DP linear regression,10,0,4.4863,7.25203,0.706766
+filtered,2,DP linear regression,10,1,4.48631,7.25199,0.706769
+filtered,2,DP linear regression,10,2,4.48631,7.25198,0.70677

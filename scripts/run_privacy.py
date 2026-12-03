@@ -1,0 +1,247 @@
+"""Privacy: disclosure risk of the published format and the utility cost of protecting it.
+
+Risk is measured on complete, unsampled published data (one month of the test year, and one
+week of it for the linkage attacks). Defences are applied to the training year and evaluated
+on the test year.
+
+Outputs (artifacts/tables/):
+  privacy_audit.csv              k-anonymity, l-diversity, t-closeness under different generalisations
+  privacy_sighting_attack.csv    linkage with an external dataset of sightings
+  privacy_release_join.csv       linkage between two releases of the same trips
+  privacy_k_anonymity.csv        model utility and explanation concentration when trained on k-anonymous data
+  privacy_k_anonymity_shap.csv   share of SHAP attribution per feature for each k-anonymous release
+  privacy_dp.csv                 differentially private log-linear model vs. epsilon
+"""
+
+import numpy as np
+import pandas as pd
+from diffprivlib.accountant import BudgetAccountant
+from diffprivlib.models import LinearRegression as DPLinearRegression
+
+from taxi_duration import config, features, modeling, privacy
+from taxi_duration import explainability as xai
+from taxi_duration.artifacts import save_table
+from taxi_duration.data import add_context, final_masks, load_release, load_trips, scoped_month
+
+VICTIMS = 3_000
+SHAP_SAMPLE = 5_000  # test trips on which each protected model is explained
+EPSILONS = [0.01, 0.1, 1.0, 10.0]
+DP_SEEDS = 3
+
+# k-anonymous training data: (name, time generalisation in hours, space, k)
+K_ANONYMOUS_RELEASES = [
+    ("Hour, zone, k=5", None, "zone", 5),
+    ("3 hours, zone, k=5", 3, "zone", 5),
+    ("6 hours, zone, k=10", 6, "zone", 10),
+    ("3 hours, borough, k=5", 3, "borough", 5),
+]
+
+
+def disclosure_audit(release: pd.DataFrame) -> pd.DataFrame:
+    """k/l/t criteria for attackers A and B, under several time and space generalisations."""
+    card = (release.payment_type == 1).to_numpy()  # tips are only recorded for card payments
+    tips = privacy.tip_band(release)
+    destination = release.DOLocationID
+    places = {
+        "zone": (release.PULocationID, release.DOLocationID),
+        "borough": (release.PU_borough, release.DO_borough),
+    }
+
+    rows = []
+    for level in ["minute", "hour", "3h", "6h"]:
+        time = privacy.time_bucket(release.tpep_pickup_datetime, level)
+        for space, (pickup_place, dropoff_place) in places.items():
+            # Attacker A saw the pickup; the sensitive attribute is where the person went.
+            qi = pd.DataFrame({"time": time, "pickup": pickup_place})
+            rows.append({"attacker": "A", "sensitive": "destination zone", "time": level, "space": space,
+                         **privacy.audit(qi, destination)})
+
+            # Attacker B saw pickup and dropoff; the sensitive attribute is the tip band.
+            qi = pd.DataFrame({"time": time, "pickup": pickup_place, "dropoff": dropoff_place})
+            rows.append({"attacker": "B", "sensitive": "tip band (card)", "time": level, "space": space,
+                         **privacy.audit(qi[card], tips[card])})
+    return pd.DataFrame(rows)
+
+
+def sighting_attacks(week: pd.DataFrame) -> pd.DataFrame:
+    """External sightings of 3,000 card-paying passengers, matched against one published week."""
+    rng = np.random.default_rng(config.SEED)
+    card_trips = np.flatnonzero(week.payment_type == 1)
+    victims = rng.choice(card_trips, VICTIMS, replace=False)
+
+    # Release formats: (time bucket in minutes, spatial detail). 0 = exact time as published.
+    formats = {
+        "Published TLC format (seconds), zone": (0, "zone"),
+        "Hour, zone": (60, "zone"),
+        "3 hours, zone": (180, "zone"),
+        "3 hours, borough": (180, "borough"),
+        "Day, borough": (1440, "borough"),
+    }
+
+    rows = []
+    for attacker, knows_dropoff in [("A", False), ("B", True)]:
+        for name, (width, space) in formats.items():
+            result = privacy.sighting_attack(week, victims, width, space, knows_dropoff)
+            rows.append({"attacker": attacker, "release": name, **result})
+
+    # Base rate for attacker A: best destination guess from the pickup zone, without any release.
+    most_common_destination = week.groupby("PULocationID").DOLocationID.agg(lambda d: d.value_counts().index[0])
+    guessed = week.PULocationID.iloc[victims].map(most_common_destination).to_numpy()
+    actual = week.DOLocationID.iloc[victims].to_numpy()
+    rows.append({"attacker": "A", "release": "No release (base rate)",
+                 "destination_best_guess_pct": 100 * float(np.mean(guessed == actual))})
+    return pd.DataFrame(rows)
+
+
+def release_join(week: pd.DataFrame) -> pd.DataFrame:
+    """Two releases of the same trips joined on attributes nobody declared as quasi-identifiers."""
+    exact = week.copy()
+    exact["fare_amount"] = exact.fare_amount.round(2)
+
+    # Defence: round fare to $5 and distance to 1 mile in both releases.
+    rounded = week.copy()
+    rounded["fare_amount"] = (rounded.fare_amount / 5).round() * 5
+    rounded["trip_distance"] = rounded.trip_distance.round()
+
+    joins = [
+        ("exact fare + distance", exact, ["fare_amount", "trip_distance"]),
+        ("exact fare + distance + tip", exact, ["fare_amount", "trip_distance", "tip_amount"]),
+        ("fare to $5 + distance to 1 mi", rounded, ["fare_amount", "trip_distance"]),
+    ]
+    rows = []
+    for label, data, keys in joins:
+        rows.append({"join_on": label, "linked_pct": privacy.uniquely_linkable_pct(data, keys)})
+    return pd.DataFrame(rows)
+
+
+def k_anonymity_utility(trips: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Train the explainable model on k-anonymous training data; score and explain it on the test year.
+
+    Returns the utility of each release and the SHAP share of every feature under each release:
+    protection changes not only accuracy but also what the explanation says.
+    """
+    y = trips.duration.to_numpy()
+    masks = final_masks(trips)
+    train, test = masks["fit"], masks["test"]
+    touches_airport = (trips.PULocationID.isin(config.AIRPORT_ZONES) | trips.DOLocationID.isin(config.AIRPORT_ZONES)).to_numpy()
+    summary = pd.read_csv(config.TABLES_DIR / "feature_engineering.csv")
+    n_trees = int(summary.loc[summary.features == "Explainable engineered", "trees"].iloc[0])
+
+    # 1. Which sampled training trips survive suppression, counted on the complete months.
+    kept = {name: np.zeros(len(trips), dtype=bool) for name, *_ in K_ANONYMOUS_RELEASES}
+    train_month = trips.month.where(train)
+    for month in config.MONTHS:
+        full = add_context(scoped_month(config.TRAIN_YEAR, month))
+        in_month = (train_month == month).to_numpy()
+        for name, hours, space, k in K_ANONYMOUS_RELEASES:
+            kept[name][in_month] = privacy.k_anonymous_in_month(trips[in_month], full, hours, space, k)
+        print(f"k-anonymity group sizes counted for {config.TRAIN_YEAR}-{month:02d}", flush=True)
+
+    # 2. Train on the generalised, suppressed data; features are recomputed from the release.
+    releases = [("Raw", None, "zone", 1, train)]
+    for name, hours, space, k in K_ANONYMOUS_RELEASES:
+        releases.append((name, hours, space, k, train & kept[name]))
+
+    # The same random test trips explain every protected model.
+    rng = np.random.default_rng(config.SEED)
+    shap_rows = rng.choice(np.flatnonzero(test), SHAP_SAMPLE, replace=False)
+
+    rows, shap_table = [], []
+    for name, hours, space, k, retained in releases:
+        release = privacy.generalise(trips, hours, space)
+        x = features.explainable_features(release, retained)
+        model = modeling.fit_lgbm_fixed(x, y, retained, n_trees)
+        prediction = model.predict(x[test])
+
+        # Explanation of the protected model: share of attribution per feature.
+        shap = xai.mean_abs_shap(model, x.iloc[shap_rows])
+        share = (shap / shap.sum()).sort_values(ascending=False)
+        features_for_80pct = int((share.cumsum() < 0.8).sum() + 1)
+        for feature, value in share.items():
+            shap_table.append({"release": name, "feature": feature, "shap_share": value})
+
+        rows.append({
+            "release": name,
+            "k": k,
+            "train_retained_pct": 100 * retained.sum() / train.sum(),
+            "airport_train_retained_pct": 100 * retained[train & touches_airport].mean(),
+            **modeling.regression_metrics(y[test], prediction),
+            "features_for_80pct_of_SHAP": features_for_80pct,
+            "top_feature": share.index[0],
+            "top_feature_share": share.iloc[0],
+        })
+        print(rows[-1], flush=True)
+    return pd.DataFrame(rows), pd.DataFrame(shap_table)
+
+
+def differential_privacy(trips: pd.DataFrame) -> pd.DataFrame:
+    """Glass-box log-linear models trained with diffprivlib at several privacy budgets.
+
+    Two glass boxes: on all explainable features, and on the filtered ones (fewer coefficients
+    need less noise). Caveat: the route, hour and month statistics feeding the models are not
+    computed under DP.
+    """
+    y = trips.duration.to_numpy()
+    masks = final_masks(trips)
+    train, test = masks["fit"], masks["test"]
+    log_duration_bounds = (0.0, np.log(config.MAX_DURATION_MIN))
+    log_y_train = np.log(y[train])
+
+    # The accountant tracks the total budget spent by all releases on the same people.
+    glass_boxes = {
+        "all explainable": features.explainable_features(trips, train),
+        "filtered": features.explainable_features(trips, train, features.selected_columns()["explainable"]),
+    }
+    accountant = BudgetAccountant(epsilon=len(glass_boxes) * DP_SEEDS * sum(EPSILONS) + 1e-6)
+
+    rows = []
+    for inputs, explainable in glass_boxes.items():
+        design = modeling.log_linear_design(explainable)
+        coefficients = design.shape[1]
+
+        # DP needs public bounds on every input and on the target (log minutes).
+        lower, upper = modeling.log_linear_bounds(explainable)
+
+        # Non-private reference.
+        ols = modeling.fit_log_linear(explainable, y, train)
+        ols_prediction = np.exp(ols.predict(design[test]))
+        rows.append({"inputs": inputs, "coefficients": coefficients, "model": "Ordinary least squares",
+                     "epsilon": np.nan, "seed": np.nan, **modeling.regression_metrics(y[test], ols_prediction)})
+
+        x_train = design[train].to_numpy()
+        x_test = design[test].to_numpy()
+        for epsilon in EPSILONS:
+            for seed in range(DP_SEEDS):
+                dp = DPLinearRegression(epsilon=epsilon, bounds_X=(lower, upper), bounds_y=log_duration_bounds,
+                                        random_state=seed, accountant=accountant)
+                dp.fit(x_train, log_y_train)
+                log_prediction = np.clip(dp.predict(x_test), *log_duration_bounds)
+                rows.append({"inputs": inputs, "coefficients": coefficients, "model": "DP linear regression",
+                             "epsilon": epsilon, "seed": seed,
+                             **modeling.regression_metrics(y[test], np.exp(log_prediction))})
+    print(f"Total epsilon spent: {accountant.total()[0]:.2f}")
+    return pd.DataFrame(rows)
+
+
+def main() -> None:
+    # Risk: complete published data of the test year.
+    release = load_release()
+    week_start, week_end = config.RELEASE_WEEK
+    in_week = release.tpep_pickup_datetime.between(week_start, week_end)
+    week = release[in_week].reset_index(drop=True)
+    print(f"Release month: {len(release):,} trips; attack week: {len(week):,} trips", flush=True)
+
+    save_table("privacy_audit", disclosure_audit(release))
+    save_table("privacy_sighting_attack", sighting_attacks(week))
+    save_table("privacy_release_join", release_join(week))
+
+    # Cost of protection: training year -> test year.
+    trips = load_trips()
+    utility, explanations = k_anonymity_utility(trips)
+    save_table("privacy_k_anonymity", utility)
+    save_table("privacy_k_anonymity_shap", explanations)
+    save_table("privacy_dp", differential_privacy(trips))
+
+
+if __name__ == "__main__":
+    main()

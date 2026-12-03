@@ -1,0 +1,29 @@
+feature,mutual_information,spearman,most_similar_kept,shared_information,decision
+route,0.655535,,,0,kept
+same_borough,0.172919,-0.492767,route,1,dropped: redundant
+PU_zone,0.132692,,route,1,dropped: redundant
+PULocationID,0.132684,,route,1,dropped: redundant
+RatecodeID,0.116562,,route,0.524133,kept
+DOLocationID,0.113501,,route,1,dropped: redundant
+DO_zone,0.113485,,route,1,dropped: redundant
+PU_borough,0.100629,,route,1,dropped: redundant
+PU_is_airport,0.0854416,0.357043,route,1,dropped: redundant
+DO_borough,0.0697636,,route,1,dropped: redundant
+same_zone,0.0385849,-0.237415,route,1,dropped: redundant
+DO_is_airport,0.0241538,0.196141,route,1,dropped: redundant
+pickup_hour,0.0194482,0.018955,route,0.133099,kept
+passenger_count,0.0168813,0.0462451,RatecodeID,0.310994,kept
+store_and_fwd_flag,0.0149899,,passenger_count,0.921547,dropped: redundant
+hour_cos,0.0112365,-0.0755568,pickup_hour,0.937201,dropped: redundant
+part_of_day,0.00850777,,pickup_hour,0.973964,dropped: irrelevant
+is_night,0.00493225,-0.0536041,pickup_hour,0.917012,dropped: irrelevant
+hour_sin,0.00296662,-0.0339048,pickup_hour,0.938007,dropped: irrelevant
+pickup_dayofweek,0.0029113,-0.0215721,route,0.0813512,dropped: irrelevant
+pickup_month,0.00284,0.0593529,route,0.0877417,dropped: irrelevant
+is_weekend,0.00213694,-0.0337694,route,0.0781683,dropped: irrelevant
+is_holiday,0.00167414,-0.0195959,route,0.134779,dropped: irrelevant
+pickup_day,0.001643,-0.000115185,route,0.104098,dropped: irrelevant
+is_rush_hour,0.00129723,0.0150602,pickup_hour,0.644467,dropped: irrelevant
+VendorID,0.000861476,,route,0.0761288,dropped: irrelevant
+dow_sin,0,0.0353244,route,0.0813512,dropped: irrelevant
+dow_cos,0,-0.0132646,route,0.0813512,dropped: irrelevant

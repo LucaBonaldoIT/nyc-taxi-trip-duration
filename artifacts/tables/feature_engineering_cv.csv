@@ -1,0 +1,25 @@
+features,valid_month,trees,MAE,RMSE,R2
+Raw (timestamp as a number),4,3321,4.76599,7.46923,0.658959
+Raw (timestamp as a number),6,3106,4.87047,7.41648,0.710271
+Raw (timestamp as a number),8,2517,4.50952,6.74039,0.749768
+Raw (timestamp as a number),10,1787,5.01596,7.71072,0.688286
+Raw + parsed calendar,4,2738,3.69873,5.83561,0.791826
+Raw + parsed calendar,6,3997,3.90421,6.12933,0.802111
+Raw + parsed calendar,8,3724,3.6455,5.79303,0.815165
+Raw + parsed calendar,10,4000,4.06228,6.24196,0.795728
+Standard engineered,4,1316,3.73799,5.88315,0.78842
+Standard engineered,6,3996,3.91584,6.16229,0.799977
+Standard engineered,8,1678,3.70084,5.86135,0.81078
+Standard engineered,10,3039,4.0364,6.20111,0.798393
+Standard filtered,4,3995,4.1766,6.7927,0.717942
+Standard filtered,6,4000,4.4093,7.22077,0.72536
+Standard filtered,8,3874,4.06684,6.59884,0.760168
+Standard filtered,10,3687,4.51493,7.16865,0.730572
+Explainable engineered,4,146,3.89531,6.19473,0.765416
+Explainable engineered,6,215,4.11359,6.62086,0.7691
+Explainable engineered,8,749,3.80493,5.9803,0.803022
+Explainable engineered,10,879,4.27505,6.72808,0.762672
+Explainable filtered,4,30,4.18621,6.70811,0.724923
+Explainable filtered,6,77,4.41587,7.12932,0.732273
+Explainable filtered,8,44,3.99798,6.31269,0.780517
+Explainable filtered,10,105,4.48725,6.99654,0.743355

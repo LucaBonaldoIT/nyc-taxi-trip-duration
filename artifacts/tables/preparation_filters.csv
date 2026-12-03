@@ -1,0 +1,7 @@
+step,removed,remaining,remaining_pct
+published file,0,41169720,100
+pickup within the file's month,420,41169300,99.999
+duration 1-120 min,543391,40625909,98.6791
+distance > 0 mi,432995,40192914,97.6274
+distance <= 100 mi,1169,40191745,97.6245
+not a reversal of a charged trip,460245,39731500,96.5066

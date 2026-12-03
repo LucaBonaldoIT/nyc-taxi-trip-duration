@@ -1,0 +1,10 @@
+\section{Data Preparation}
+\label{sec:preparation}
+
+Fixed inclusion rules keep trips that start within the file's month, last 1 to 120 minutes, cover more than zero and at most 100 miles, and are not reversal records, leaving 39.7 million trips in 2024 (96.5\%).
+
+The whole year is sampled at 10\% per month, a sample stratified by month with 4.0 million training and 4.6 million test trips. It misses 17,951 rare routes carrying only 0.2\% of trips, which fall back to their borough-pair median. Privacy uses complete data, as uniqueness depends on the number of trips.
+
+Identifiers are native categories, with missing values as their own category. Route statistics are target encodings computed out-of-fold by month, later months included, and the month slowdown over random folds, so no trip sees its own duration.
+
+Time-series cross-validation on 2024 trains on January--March, --May, --July and --September and reports the error on the following month, where the month slowdown is inactive as the month is unseen. In each fold, as in the final model, the number of trees (at most 4,000) is chosen by early stopping on a random 5\% holdout of the training months, so the reported month never tunes the model. The final model is trained on 2024 and tested once on 2025. Since the inclusion rules use fields known only after the trip, the test error is optimistic for live traffic.

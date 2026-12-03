@@ -1,0 +1,42 @@
+\section{Data Understanding}
+\label{sec:understanding}
+
+The twelve 2024 files hold 41.2 million trips described by 19 attributes; counts use the complete files and distributions the sample of Section~\ref{sec:preparation}. Fields recorded after the trip, such as distance, fare and tip, are never inputs, while pickup time and places also act as quasi-identifiers.
+
+A few impossible records, such as durations of almost a week, make duration extremely skewed and motivate the inclusion rules. Within them duration stays right-skewed (mean 16.9, median 13.1 minutes), which favours the absolute error. Routes, the pairs of pickup and dropoff zones, are long-tailed, as 1,504 of the 49,990 routes cover 80\% of trips while 23,342 occur at most ten times a year, which motivates target encoding.
+
+Among attributes known at pickup, mutual information with duration is highest for the two zones and the rate code, while hour and weekday alone carry little, because time acts through their interaction, with weekdays and weekends following different hourly profiles. The pickup zone largely determines the destination, as 94\% of Manhattan pickups end in Manhattan, which helps prediction but defeats t-closeness.
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{monthly_duration}
+  \caption{Median trip duration by month, 2024 and 2025.}
+  \label{fig:monthly}
+\end{figure}
+
+Durations follow a yearly cycle (Fig.~\ref{fig:monthly}), with the median growing from 11.7 minutes in January to about 14 in the autumn, and from May 2025 trips are longer than a year before.
+
+
+Most quality issues (Table~\ref{tab:quality}) affect under 2\% of trips and are removed by the inclusion rules. Uniqueness hides 531,815 negative-fare records that mirror a charged trip and so record it twice. The largest issue is completeness, as five attributes are missing together in 9.9\% of trips, namely passenger count, rate code, store-and-forward flag, congestion surcharge and airport fee. These are exactly the Flex Fare trips, so the values are missing at random (MAR) rather than completely at random, and are kept as a category of their own.
+
+\begin{table}[H]
+  \centering
+  \caption{Data-quality issues in the 2024 published files}
+  \label{tab:quality}
+  \footnotesize
+  \begin{tabular}{@{}llr@{}}
+    \toprule
+    Dimension & Issue & Trips \\
+    \midrule
+    Completeness & 5 attributes missing together & 4,091,232 \\
+    Consistency & dropoff not after pickup & 13,510 \\
+    Uniqueness & reversal of a charged trip & 531,815 \\
+    Timeliness & pickup outside the file's month & 420 \\
+    Validity & zero distance & 776,305 \\
+    Validity & negative fare & 731,024 \\
+    Validity & zero passengers & 401,354 \\
+    Validity & unknown rate code (99) & 466,974 \\
+    Plausibility & duration over 120 minutes & 41,855 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

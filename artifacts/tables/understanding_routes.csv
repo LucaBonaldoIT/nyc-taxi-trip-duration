@@ -1,0 +1,2 @@
+routes,routes_for_80pct_of_trips,routes_with_at_most_10_trips,routes_in_sample,routes_missing_from_sample,trips_on_missing_routes_pct,median_trips_per_missing_route
+49990,1504,23342,32039,17951,0.206846,3

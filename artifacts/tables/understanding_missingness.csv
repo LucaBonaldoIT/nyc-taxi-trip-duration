@@ -1,0 +1,11 @@
+by,value,trips,missing,missing_pct
+VendorID,1,9715918,864554,8.89833
+VendorID,2,31451503,3224609,10.2526
+VendorID,6,2069,2069,100
+VendorID,7,230,0,0
+payment_type,0,4091232,4091232,100
+payment_type,1,30452159,0,0
+payment_type,2,5540088,0,0
+payment_type,3,291743,0,0
+payment_type,4,794494,0,0
+payment_type,5,4,0,0

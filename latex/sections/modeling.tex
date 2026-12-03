@@ -1,0 +1,76 @@
+\section{Modeling}
+\label{sec:modeling}
+
+\subsection{Models}
+\label{sec:modeling-model}
+
+The data are analysed with two models. The main one is LightGBM~\cite{lightgbm}, a gradient-boosted tree ensemble that handles high-cardinality nominal attributes natively and admits exact TreeSHAP values; it is trained on every feature set with L1 loss, early stopping and the same hyperparameters, and gives all results on feature engineering, explainability and k-anonymity. The second is a log-linear regression on the explainable features, used only as a glass-box reference and for differential privacy.
+
+\subsection{Feature Engineering}
+\label{sec:modeling-fe}
+
+Three feature sets are built from the seven attributes known at pickup (Table~\ref{tab:inputs}), the zone lookup and, for target encodings, training durations.
+
+\begin{table}[H]
+  \centering
+  \caption{Starting attributes: published fields known at pickup}
+  \label{tab:inputs}
+  \footnotesize
+  \begin{tabular}{@{}lll@{}}
+    \toprule
+    Attribute & Type & Meaning \\
+    \midrule
+    \texttt{tpep\_pickup\_datetime} & interval & pickup date and time \\
+    \texttt{PULocationID} & nominal & pickup zone (265 levels) \\
+    \texttt{DOLocationID} & nominal & dropoff zone (265 levels) \\
+    \texttt{VendorID} & nominal & taximeter provider \\
+    \texttt{RatecodeID} & nominal & tariff (e.g.\ standard, JFK) \\
+    \texttt{store\_and\_fwd\_flag} & nominal & record stored before sending \\
+    \texttt{passenger\_count} & ratio & number of passengers \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\emph{Raw}, the baseline, passes the attributes as they are, with hour, weekday and month of pickup. \emph{Standard} adds 19 conventional features, such as calendar flags, sine and cosine of time, borough and zone names and the route, redundant by design. \emph{Explainable} replaces them with 13 features, each with a one-sentence meaning (Table~\ref{tab:explainable}). Finally, a model-agnostic filter on the standard set keeps a feature only if its mutual information with duration exceeds 0.01~nats and no more relevant kept feature already carries 90\% of its information.
+
+\begin{table}[!ht]
+  \centering
+  \caption{The explainable feature set}
+  \label{tab:explainable}
+  \scriptsize
+  \setlength{\tabcolsep}{4pt}
+  % Column widths + one gap of 2\tabcolsep must not exceed \columnwidth.
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.37\columnwidth}>{\raggedright\arraybackslash}p{0.59\columnwidth}@{}}
+    \toprule
+    Feature & Meaning \\
+    \midrule
+    \texttt{route\_typical\_min} & route's median, rare routes shrunk to borough pair \\
+    \texttt{route\_familiarity\_log} & log(1 + training trips on this route) \\
+    \texttt{hour\_week\_slowdown} & $\times$ route median at this hour of the week \\
+    \texttt{month\_slowdown} & $\times$ route median in this month \\
+    \texttt{borough\_pair} & e.g.\ Queens$>$Manhattan \\
+    \texttt{airport\_trip} & either end at JFK, LaGuardia or Newark \\
+    \texttt{same\_zone} & pickup zone equals dropoff zone \\
+    \texttt{rate\_code} & tariff, e.g.\ JFK flat fare \\
+    \texttt{passenger\_count} & passengers ($-1$ if missing) \\
+    \texttt{rush\_hour} & weekday 7--10 or 16--19 \\
+    \texttt{night} & between 22:00 and 6:00 \\
+    \texttt{weekend} & Saturday or Sunday \\
+    \texttt{holiday} & US federal holiday \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{Explainability}
+\label{sec:modeling-xai}
+
+Global attributions are mean absolute TreeSHAP values~\cite{lundberg2017,lundberg2020} on 5,000 test trips, compared with permutation importance~\cite{breiman2001} over ten shuffles of 40,000 trips. Quality is measured as \emph{concentration}, the features carrying 80\% of the attribution, and as \emph{agreement} between SHAP and permutation rankings and \emph{stability} across five seeds, both with Spearman's rank correlation $\rho$. Agreement is also measured on five feature groups shared by all sets (where, time, season, tariff, other), removing redundancy and differences in size.
+
+\subsection{Privacy}
+\label{sec:modeling-privacy}
+
+We study two types of attack, differing in what the attacker observed. In the \emph{destination attack} the attacker saw the passenger board, knowing pickup time and zone, and tries to learn the destination; in the \emph{tip attack} they also saw the passenger leave, knowing both zones, and try to learn the tip share of the fare in four bands, on card trips. Releases are audited with k-anonymity~\cite{sweeney2002} ($k=5$) and, after suppressing smaller groups, distinct l-diversity~\cite{machanavajjhala2007} ($l=2$) and t-closeness~\cite{li2007} ($t=0.3$).
+
+Risk is measured on complete October 2025 data, using one week for the linkage attacks. In a \emph{sighting attack}, the attacker has a photo of the passenger, e.g.\ geotagged on social media, giving the place and time of boarding (and of leaving, for the tip attack), and searches the published data for matching trips; we simulate it for 3,000 card-paying passengers, with the photo's time off by up to 2~minutes. In a \emph{release join}, a time-detailed and a space-detailed release of the same trips, each nearly 5-anonymous, are joined on exact fare, distance and tip.
+
+Against both attacks, time and space are generalised and groups smaller than $k$ in the complete 2024 files suppressed; each protected model is retrained and explained again. Differential privacy~\cite{dwork2006} is demonstrated on the log-linear models over all and over the filtered explainable features, as diffprivlib~\cite{diffprivlib} offers private linear regression but no gradient boosting, for $\varepsilon \in \{0.01, 0.1, 1, 10\}$ and three runs each.

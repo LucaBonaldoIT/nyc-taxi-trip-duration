@@ -1,0 +1,12 @@
+features,n_features,cv_MAE_mean,cv_MAE_std,trees,MAE,RMSE,R2
+Training median (no features),0,,,0,8.92033,14.0161,-0.0953454
+Raw (timestamp as a number),7,4.79048,0.213523,2827,4.80695,7.44588,0.69088
+Raw + parsed calendar,9,3.82768,0.192106,3992,3.82512,5.98076,0.800562
+Standard engineered,28,3.84777,0.156901,3996,3.76823,5.89521,0.806226
+Standard filtered,4,4.29192,0.206133,3997,4.5113,7.2366,0.708012
+Explainable engineered,13,4.02222,0.212593,669,3.90535,6.1063,0.792101
+Explainable filtered,5,4.27183,0.223219,81,4.29925,6.73186,0.747323
+Formula: typical x slowdowns (no model),3,,,0,4.26224,7.00651,0.726285
+Log-linear model (9 coefficients),9,,,0,4.24197,6.89222,0.735141
+"Formula: typical x slowdowns (no model), filtered",2,,,0,4.48445,7.31683,0.701502
+"Log-linear model (2 coefficients), filtered",2,,,0,4.4863,7.252,0.706768

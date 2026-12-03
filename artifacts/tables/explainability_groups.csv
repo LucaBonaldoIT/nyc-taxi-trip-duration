@@ -1,0 +1,15 @@
+feature_set,group,shap_share,permutation_mae_increase_min
+Standard engineered,where,0.661996,8.09445
+Standard engineered,time of day and week,0.192915,1.53031
+Standard engineered,season,0.0625488,0.253028
+Standard engineered,tariff,0.0663639,0.333986
+Standard engineered,other,0.0161759,0.0219848
+Explainable engineered,where,0.690158,8.00825
+Explainable engineered,time of day and week,0.193329,1.32592
+Explainable engineered,season,0.0675158,0.220979
+Explainable engineered,tariff,0.0428581,0.338695
+Explainable engineered,other,0.00613857,0.044583
+Explainable filtered,where,0.762958,7.52789
+Explainable filtered,time of day and week,0.18545,0.856116
+Explainable filtered,tariff,0.046815,0.291307
+Explainable filtered,other,0.00477665,0.0215997

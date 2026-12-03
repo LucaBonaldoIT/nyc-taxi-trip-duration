@@ -1,0 +1,4 @@
+join_on,linked_pct
+exact fare + distance,17.9866
+exact fare + distance + tip,33.049
+fare to $5 + distance to 1 mi,0.0641625

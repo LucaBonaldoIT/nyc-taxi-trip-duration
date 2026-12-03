@@ -1,0 +1,18 @@
+# Python
+.venv/
+__pycache__/
+*.egg-info/
+
+# Downloaded data (make data)
+data/
+
+# Cached trained models (large, reproducible with make experiments)
+artifacts/models/
+
+# LaTeX build output (make paper / make slides / make guide)
+latex/build/
+slides/build/
+docs/build/
+
+# OS
+.DS_Store

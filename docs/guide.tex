@@ -1,0 +1,1215 @@
+% Companion guide to the paper: explains every concept, choice and number in latex/.
+% Build: make guide  (output: docs/build/guide.pdf)
+
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{mathptmx}
+\usepackage[scaled=0.92]{helvet}
+\usepackage{microtype}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\usepackage{parskip}
+\usepackage{caption}
+\usepackage[colorlinks=true,linkcolor=blue!50!black,urlcolor=blue!50!black]{hyperref}
+
+\graphicspath{{../artifacts/figures/}}
+\setlist{itemsep=2pt,topsep=4pt}
+\captionsetup{font=small,labelfont=bf}
+
+% Boxed "key idea" paragraph.
+\definecolor{keyback}{HTML}{EEF4FB}
+\definecolor{keyframe}{HTML}{2A78D6}
+\newcommand{\keyidea}[1]{%
+  \par\noindent\fcolorbox{keyframe}{keyback}{%
+    \parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{\textbf{Key idea.} #1}}\par}
+% Pointer to where something lives in the repository.
+\newcommand{\where}[1]{\par\noindent{\small\raggedright\textsf{Where:} \texttt{#1}\par}}
+
+\title{Explainable and Privacy-Aware Taxi Trip Duration Prediction\\[0.3em]
+  \large A complete guide to the paper}
+\author{Luca Bonaldo}
+\date{}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\bigskip
+
+% =========================================================================
+\section{The problem and business understanding}
+\label{sec:business}
+% =========================================================================
+
+\subsection{CRISP-DM}
+
+CRISP-DM (Cross-Industry Standard Process for Data Mining) organises a data project in six phases: \emph{business understanding}, \emph{data understanding}, \emph{data preparation}, \emph{modeling}, \emph{evaluation} and \emph{deployment}. The phases are not strictly sequential: findings in a later phase often send you back to an earlier one. In this project, for example, the univariate analysis (data understanding) decided the inclusion rules (data preparation) and the loss function (modeling), and the seasonal cycle found in the data decided to use a whole year rather than a single month. The paper's sections follow the six phases one by one.
+
+\subsection{The task}
+
+We predict the \textbf{duration of a NYC yellow-taxi trip at the moment the passenger gets in}. This is an \emph{estimated time of arrival} (ETA), so:
+\begin{itemize}
+  \item Only information available at pickup may be used as input: pickup time, pickup and dropoff zone, vendor, rate code, passengers. Fields recorded at the end of the trip (distance actually driven, fare, tip, payment) are \emph{post-trip} and must never be inputs, otherwise the model would ``see the answer'' (target leakage).
+  \item The destination is assumed to be known, as when a passenger tells the driver or books through an app.
+\end{itemize}
+
+\subsection{Target population}
+
+The model will be used on \emph{future} trips. We therefore learn from one year of trips (2024) and test on the following year (2025): the test year plays the role of the future. The same choice decides how the data are sampled (Section~\ref{sec:sampling}) and reveals that the world changes between years (Section~\ref{sec:shift}).
+
+\subsection{Stakeholders, costs and metric}
+
+\begin{itemize}
+  \item \textbf{Passengers} receive the ETA; an underestimate breaks their expectations.
+  \item \textbf{Dispatchers and operators} plan the fleet; an overestimate makes them allocate vehicles badly.
+  \item \textbf{The city} publishes the data, and is responsible for the privacy of the people in it.
+\end{itemize}
+Because under- and over-estimates both have a cost, and the cost grows roughly linearly with the error, the target metric is the \textbf{mean absolute error}:
+\[
+\text{MAE} = \frac{1}{n}\sum_{i=1}^{n} |y_i - \hat{y}_i| .
+\]
+MAE is in minutes, so it reads directly as ``on average the prediction is off by $x$ minutes''. It is also robust to the long tail of very long trips (Section~\ref{sec:univariate}): a squared-error metric would let the few longest trips dominate. We also report $R^2$ (share of variance explained; 1 is perfect, 0 is as good as predicting the mean, negative is worse).
+
+\subsection{Success criteria}
+
+CRISP-DM separates the \emph{business} goal, stated in the stakeholders' terms, from the \emph{data-mining} goals, stated in terms of the analysis. Both need a threshold, otherwise ``success'' cannot be checked.
+\begin{itemize}
+  \item \textbf{Business goal}: an arrival time a passenger can trust, set at an MAE under 4 minutes.
+  \item \textbf{Data-mining goal (i)}: interpretable features within 5\% of the MAE of the raw baseline (Section~\ref{sec:fe}).
+  \item \textbf{Data-mining goal (ii)}: at most three features carrying 80\% of the attribution, and explanations stable across training runs, Spearman's $\rho \geq 0.8$ (Section~\ref{sec:xai}).
+  \item \textbf{Data-mining goal (iii)}: the re-identification risk of the published data measured, together with the accuracy cost of at least two defences (Section~\ref{sec:privacy}).
+\end{itemize}
+All four are met: MAE 3.91 minutes; 2.1\% above the baseline; three features for 80\% and $\rho = 0.96$; risk measured with k-anonymity and differential privacy as defences. The thresholds are set by us, not by a client, and were fixed when the goals were written down, after the first experiments; they should be read as the bar the project holds itself to, not as an external requirement.
+
+\subsection{Why the three aspects belong together}
+
+\begin{itemize}
+  \item \textbf{Feature engineering} decides what the model sees.
+  \item \textbf{Explainability}: if the features are readable, explanations built on them are readable too.
+  \item \textbf{Privacy}: the same fine-grained time and place details that make features informative are those that allow re-identification. In 2014, photographs of celebrities getting into taxis were matched to published trips, revealing where they went and how much they tipped.
+\end{itemize}
+
+\subsection{Related work}
+
+Predicting taxi trip duration from the NYC records became a popular benchmark with the 2017 Kaggle competition \emph{New York City Taxi Trip Duration}, and with neural networks that estimate travel time and distance together (Jindal et al., 2017). Ride-hailing platforms estimate arrival times with deep models over GPS trajectories (DeepTTE, Wang et al., AAAI 2018) or with wide, deep and recurrent components (WDR, Wang, Fu and Ye, KDD 2018).
+
+These works aim at the highest accuracy, with richer inputs (GPS traces, the planned route), other years and other metrics (Kaggle scored RMSLE), so their numbers cannot be compared with ours. This project uses only published fields known at pickup, and asks a different question: how the representation of the data shapes explanations and privacy. Its accuracy is therefore judged against its own raw baseline, not against these systems.
+
+% =========================================================================
+\section{Data understanding}
+\label{sec:understanding}
+% =========================================================================
+
+\where{src/taxi\_duration/understanding.py, scripts/run\_data\_understanding.py, artifacts/tables/understanding\_*.csv}
+
+\subsection{The data}
+
+The NYC Taxi \& Limousine Commission (TLC) publishes one file per month with every yellow-taxi trip, plus the official \emph{zone lookup}, which maps each of the 265 taxi-zone IDs to a borough (Manhattan, Queens, \dots) and a zone name. We use all twelve months of 2024 (41,169,720 trips) and of 2025 (45.9 million trips after the inclusion rules). The files share the same 19 attributes; 2025 adds a column for the Manhattan congestion toll, which is post-trip and not used.
+
+\textbf{Counts} (data-quality issues, missing values, inclusion rules, routes) are computed on the \emph{complete} monthly files and summed over the year; \textbf{distributions} (means, medians, correlations, figures) on the 10\% sample of Section~\ref{sec:sampling}, which preserves them.
+
+\subsection{Attribute types and roles}
+
+Attributes are of four types:
+\begin{itemize}
+  \item \textbf{Nominal}: categories without order (zone ID, vendor, rate code, payment type). Only equality is meaningful; zone 132 is not ``bigger'' than zone 48.
+  \item \textbf{Ordinal}: ordered categories (none in our data).
+  \item \textbf{Interval}: differences are meaningful but ratios are not (timestamps: 10:00 is not ``twice'' 5:00).
+  \item \textbf{Ratio}: a true zero exists, so ratios are meaningful (duration, distance, money).
+\end{itemize}
+The type decides how an attribute can be encoded and analysed: for example, Pearson correlation is meaningless for zone IDs, which is why Section~\ref{sec:bivariate} uses mutual information for nominal attributes.
+
+We also assign each attribute a \emph{role}: \textbf{predictor} (known at pickup), \textbf{post-trip} (never an input), \textbf{quasi-identifier} (could help re-identify a person: pickup time and places) and \textbf{sensitive} (harmful if disclosed: destination, tip). The full catalogue is in \texttt{understanding\_attributes.csv}.
+
+\subsection{Univariate analysis}
+\label{sec:univariate}
+
+Univariate analysis looks at one attribute at a time: its location (mean, median), dispersion (standard deviation, quartiles), shape and errors. Two shape measures appear in the paper:
+\begin{itemize}
+  \item \textbf{Skewness} measures asymmetry: $\frac{1}{n}\sum (x_i-\bar{x})^3/\sigma^3$. Zero for a symmetric distribution; positive when there is a long right tail.
+  \item \textbf{Excess kurtosis} measures how heavy the tails are: $\frac{1}{n}\sum (x_i-\bar{x})^4/\sigma^4 - 3$. Zero for a normal distribution; large values mean extreme values are common.
+\end{itemize}
+
+\paragraph{Duration and distance.} In the raw files both are extremely heavy-tailed because of a few impossible records: durations range from $-58$ to 9,670 minutes (almost a week) and distances reach 247,575 miles, while the medians are 13.0 minutes and 1.8 miles. These errors inflate the skewness to 46 (duration) and 356 (distance). The data are not merely skewed: they contain impossible values, which the inclusion rules remove (Section~\ref{sec:preparation}).
+
+After the rules, duration is still right-skewed: mean 16.9 vs.\ median 13.1 minutes, skewness 2.2, and about 2\% of trips last more than an hour (Figure~\ref{fig:duration}). With a squared-error loss these few long trips would dominate training; this is why the model minimises the \emph{absolute} error (L1 loss), whose optimum is the median rather than the mean.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{duration_distribution}
+  \caption{Distribution of trip duration in 2024, after the inclusion rules.}
+  \label{fig:duration}
+\end{figure}
+
+For the other numeric attributes (Figure~\ref{fig:univariate-numeric}):
+\begin{itemize}
+  \item \textbf{Histogram of distance}: most trips are short (median 1.8 miles), with a second, small bump around 17--20 miles: the airport trips.
+  \item \textbf{Bar chart of passengers}: passenger count is discrete, so a bar per value is clearer than a histogram. 70\% of trips carry one passenger; ``NA'' is the 9.6\% of missing values.
+  \item \textbf{Box plot of duration}: the box spans the first to the third quartile (8.0 to 21.2 minutes), the orange line is the median and the whiskers reach 1.5 times the interquartile range beyond the box (here up to 41 minutes). Points beyond the whiskers are drawn individually as outliers: they are 6\% of trips, so many that they merge into a solid line. In a right-skewed distribution most of these ``outliers'' are legitimate long trips, not errors; this is why the inclusion rules cut only at 120 minutes.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{univariate_numeric}
+  \caption{Univariate analysis of numeric attributes: histogram, bar chart and box plot.}
+  \label{fig:univariate-numeric}
+\end{figure}
+
+\paragraph{Zones and routes.} Pickup and dropoff zones have about 260 levels each and no dominant value (the busiest zone, 132 = JFK Airport, has 4.8\% of pickups). A \emph{route} is a (pickup zone, dropoff zone) pair: there are 49,990 routes in 2024, and 23,342 of them occur at most ten times in the whole year (\texttt{understanding\_routes.csv}). With such \emph{high cardinality}, one-hot encoding (one binary column per value) would create tens of thousands of columns, and most routes have too few trips to learn their duration directly. Both motivate the target encoding of routes (Section~\ref{sec:preparation}).
+
+Figure~\ref{fig:long-tail} shows the long tail: routes are sorted from the most to the least frequent, and the curve gives the cumulative share of trips. In the complete year, the 1,504 most frequent routes already cover 80\% of trips; the remaining 48,000 share the last 20\%.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{route_long_tail}
+  \caption{Cumulative share of trips covered by routes, most frequent first (2024 sample).}
+  \label{fig:long-tail}
+\end{figure}
+
+\paragraph{Vendor, rate code and payment type.} Each is dominated by one value: vendor 2 has 76\% of trips and the standard rate (code 1) 84\%. Their information is in the rare levels, for example rate code 2, the JFK flat fare (3.4\% of trips), which identifies long airport trips. Figure~\ref{fig:univariate-categorical} shows their relative frequencies with the official labels of the TLC data dictionary. Two details reappear later: 10\% of rate codes are missing, and the same 10\% of trips have payment type ``Flex Fare'' (Section~\ref{sec:missing}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{univariate_categorical}
+  \caption{Univariate analysis of nominal attributes: relative frequency of each value.}
+  \label{fig:univariate-categorical}
+\end{figure}
+
+\subsection{Bivariate analysis}
+\label{sec:bivariate}
+
+Bivariate analysis looks at the relation between pairs of attributes, here between each attribute and the target (duration), on 200,000 trips of the 2024 sample.
+
+\begin{itemize}
+  \item \textbf{Pearson correlation} measures \emph{linear} association, between $-1$ and $1$. It is sensitive to outliers.
+  \item \textbf{Spearman correlation} is Pearson computed on ranks: it measures \emph{monotone} association and is robust to outliers.
+  \item \textbf{Mutual information} (MI) measures \emph{any} kind of dependence, linear or not, and works for nominal attributes. It is zero when the two variables are independent and grows with how much knowing one reduces uncertainty about the other. We report it in \emph{nats} (natural-log units).
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \caption{Association with duration (\texttt{understanding\_bivariate.csv})}
+  \small
+  \begin{tabular}{@{}llrrr@{}}
+    \toprule
+    Attribute & Role & Pearson & Spearman & MI (nats) \\
+    \midrule
+    Fare & post-trip & 0.78 & 0.94 & 1.39 \\
+    Distance & post-trip & 0.79 & 0.84 & 0.66 \\
+    Pickup zone & predictor & --- & --- & 0.14 \\
+    Rate code & predictor & --- & --- & 0.11 \\
+    Dropoff zone & predictor & --- & --- & 0.11 \\
+    Passengers & predictor & 0.02 & $-0.01$ & 0.017 \\
+    Pickup hour & predictor & --- & --- & 0.013 \\
+    Weekday & predictor & --- & --- & 0.005 \\
+    Vendor & predictor & --- & --- & 0.000 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Distance correlates with duration at 0.79 (Pearson) and 0.84 (Spearman); the gap is caused by outliers, which hurt Pearson more. Fare reaches Spearman 0.94: the fare is computed from time and distance, so it almost \emph{is} the target, and post-trip fields would leak the answer. Among real predictors, the zones and the rate code carry the most information, while hour and weekday \emph{alone} carry very little.
+
+Time still matters: the hourly profile is completely different on weekdays and weekends (Figure~\ref{fig:hour}; weekday mornings are slow, weekend mornings are fast). Time matters \emph{in combination} with the day type: an interaction. MI between duration and hour alone averages over the two profiles and misses it. A tree model can learn such interactions, and our \texttt{hour\_week\_slowdown} feature encodes the combination explicitly.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{duration_by_hour}
+  \caption{Median duration by pickup hour: the interaction between hour and day type.}
+  \label{fig:hour}
+\end{figure}
+
+The peak at 4--5 a.m.\ is not traffic but a change in the \emph{mix} of trips: airport trips, about 10\% of all trips, rise to 15\% at 4:00 and 26\% at 5:00, and airport trips are long (median 36.5 minutes against 12.0).
+
+\subsubsection*{Visual inspection}
+
+\paragraph{Continuous vs.\ continuous.} With millions of trips a scatter plot would be a solid blob, so a \emph{heatmap} that aggregates points into cells is more informative. Figure~\ref{fig:distance} counts trips in hexagonal cells, on a logarithmic colour scale because the counts span five orders of magnitude. Duration grows with distance, with a large spread due to traffic, and a cluster around 17--20 miles: the airport trips.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{distance_vs_duration}
+  \caption{Distance vs.\ duration (distance is post-trip: shown for understanding, never used as input).}
+  \label{fig:distance}
+\end{figure}
+
+Figure~\ref{fig:correlation} summarises all numeric pairs at once as a \emph{correlation matrix} (Spearman). Duration, distance, fare and total amount form a block of strong correlations (0.84--0.97): they all measure ``how long the trip was''. Tip and tolls follow the trip size only partly (about 0.4), and passenger count is unrelated to everything (0.05).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{correlation_matrix}
+  \caption{Spearman correlation between numeric attributes.}
+  \label{fig:correlation}
+\end{figure}
+
+\paragraph{Categorical vs.\ continuous.} The usual plots are one \emph{box plot per category} and \emph{density plots}. Figure~\ref{fig:by-category} shows duration by pickup borough and by rate code, ordered by median (outliers omitted for readability):
+\begin{itemize}
+  \item Manhattan pickups, 89\% of all trips, are the shortest (median 12.1 minutes); pickups in Queens (34.8) and the Bronx (29.7) last about three times longer, because they are mostly long trips toward Manhattan or from the airports.
+  \item The JFK flat fare has a median of 50.3 minutes against 12.2 for the standard rate: the rare rate codes are very informative, as noted in the univariate analysis.
+\end{itemize}
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{duration_by_category}
+  \caption{Box plots of duration by pickup borough and by rate code.}
+  \label{fig:by-category}
+\end{figure}
+
+Figure~\ref{fig:density} compares the \emph{density} of duration for airport trips (10\% of trips) and all others. A density curve has area 1, so groups of very different size can be compared directly. The two distributions barely overlap: median 36.5 minutes for airport trips, 12.0 for the others.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{duration_density_airport}
+  \caption{Density of duration for airport trips and other trips.}
+  \label{fig:density}
+\end{figure}
+
+\paragraph{Categorical vs.\ categorical.} The usual plot is a \emph{stacked bar chart}. Figure~\ref{fig:flows} shows, for each pickup borough, how trips split among dropoff boroughs (each bar sums to 100\%). 94\% of Manhattan pickups stay in Manhattan; half of Brooklyn pickups stay in Brooklyn; Queens and Bronx pickups go mostly to Manhattan. The pickup place strongly predicts the destination. This is useful for the model, and it is also the reason why t-closeness fails for the destination (Section~\ref{sec:privacy}).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{borough_flows}
+  \caption{Dropoff borough by pickup borough (100\% stacked bars).}
+  \label{fig:flows}
+\end{figure}
+
+\subsection{Multivariate analysis}
+
+People cannot read relations among many variables at once. \emph{Dimensionality reduction} brings them to two or three dimensions; the two classic methods are PCA (a linear combination of numeric variables that preserves the global structure) and t-SNE (non-linear, preserves local neighbourhoods).
+
+\paragraph{Why no dimensionality reduction.} PCA combines numeric variables linearly, but the model's inputs are almost all nominal (zones, vendor, rate code), for which linear combinations have no meaning; the numeric attributes are mostly post-trip fields that can never be inputs, and their relations are already visible in the correlation matrix (Figure~\ref{fig:correlation}). t-SNE is designed to reveal clusters, and the data have no cluster structure to look for. Multivariate structure is therefore examined directly on the variables that matter.
+
+\paragraph{Three variables at once: hour $\times$ weekday $\times$ duration.} Figure~\ref{fig:heatmap} shows the median duration for each of the 168 (weekday, hour) pairs. It generalises Figure~\ref{fig:hour}: weekday business hours are the slowest (up to 15.5 minutes on Thursday at 14:00), nights and weekend mornings the fastest (9.7 minutes on Friday at 2:00). The column at 4:00--5:00 stands out every day because of the airport trips. This grid is exactly what the \texttt{hour\_week\_slowdown} feature encodes.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{hour_weekday_heatmap}
+  \caption{Median duration for every weekday and pickup hour (2024).}
+  \label{fig:heatmap}
+\end{figure}
+
+\subsection{Seasonality}
+\label{sec:seasonality}
+
+Looking at the whole year adds a dimension a single month cannot show (Figure~\ref{fig:monthly}):
+\begin{itemize}
+  \item \textbf{Volumes} vary from 2.9 million trips a month (January, July, August) to 3.7 million (October).
+  \item \textbf{Durations} follow a cycle: the median grows from 11.7 minutes in January to about 14 in September--December, and falls back to 11.8 in January 2025. Because January 2025 equals January 2024, this is a \emph{cycle}, not a trend.
+\end{itemize}
+The cycle is traffic, not a change in which trips occur: the same route takes about 15\% longer in December than in January (the \texttt{month\_slowdown} factor goes from 0.93 to 1.07), while the share of outer-borough and airport trips barely changes between the two months.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{monthly_profile}
+  \caption{Trips per month and median duration per month, 2024 and 2025.}
+  \label{fig:monthly}
+\end{figure}
+
+2025 follows the same cycle until April, then departs from it: from May, trips are 5--9\% longer than in the same month of 2024, and volumes are 10--20\% higher every month. Section~\ref{sec:shift} explains what kind of change this is.
+
+\subsection{Data quality}
+
+\begin{table}[H]
+  \centering
+  \caption{Data-quality issues by dimension, 2024 (\texttt{understanding\_quality.csv})}
+  \label{tab:quality}
+  \small
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{3cm}>{\raggedright\arraybackslash}p{4.6cm}>{\raggedright\arraybackslash}p{5.6cm}r@{}}
+    \toprule
+    Dimension & Meaning & Check & Trips \\
+    \midrule
+    Completeness & all required values present & 5 attributes missing together & 4,091,232 \\
+    Consistency & no contradictions in a record & dropoff not after pickup & 13,510 \\
+    Uniqueness & each entity once & exact duplicate rows & 4 \\
+     & & reversal of a charged trip & 531,815 \\
+    Timeliness & data refer to the right period & pickup outside the file's month & 420 \\
+    Semantic validity & values respect domain rules & zero distance & 776,305 \\
+     & & negative fare & 731,024 \\
+     & & zero passengers & 401,354 \\
+     & & rate code 99 (unknown) & 466,974 \\
+    Accuracy (plausibility) & values close to reality & duration over 120 minutes & 41,855 \\
+     & & distance over 100 miles & 1,613 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Most issues found in the complete 2024 files (Table~\ref{tab:quality}) affect less than 2\% of trips and concern duration or distance; the inclusion rules remove them.
+
+\paragraph{Reversal records: duplicates that the duplicate check cannot see.} Exact duplicates are almost absent (4 rows), but uniqueness hides a subtler problem. 531,815 records have a negative fare and \emph{exactly mirror} another trip: same pickup and dropoff times, same zones, and the opposite fare. They are not separate trips but the same trip recorded a second time, as a refund or cancellation; most have payment type ``dispute'', ``cash'' or ``no charge''. The exact-duplicate check misses them because the amounts differ in sign. Left in, they would count those trips twice in training and test, and give every such trip a ``twin'' in the privacy analysis. They are removed by an inclusion rule (Section~\ref{sec:preparation}); the charged trip is kept.
+
+\subsection{Missing values: MCAR, MAR, MNAR}
+\label{sec:missing}
+
+There are three missingness mechanisms:
+\begin{itemize}
+  \item \textbf{MCAR} (missing completely at random): whether a value is missing does not depend on anything. Missing rows are a random sample.
+  \item \textbf{MAR} (missing at random): missingness depends on \emph{other observed} attributes, and can be explained by them.
+  \item \textbf{MNAR} (missing not at random): missingness depends on the missing value itself.
+\end{itemize}
+The mechanism decides the treatment: deleting rows is safe under MCAR; imputation must account for the explaining attributes under MAR; MNAR needs assumptions about the missing values.
+
+In our data, five attributes (passenger count, rate code, store-and-forward flag, congestion surcharge, airport fee) are missing \emph{together} in 4,091,232 trips (9.9\% of 2024). The missing rate by vendor and by payment type (\texttt{understanding\_missingness.csv}) identifies the mechanism: \textbf{all} these trips have payment type 0, and \textbf{no} complete trip has it. The TLC data dictionary defines payment type 0 as a \emph{Flex Fare trip}. Missingness is therefore fully explained by an observed attribute: MAR, not MCAR.
+
+\keyidea{These records are not random gaps but a different type of trip that does not record those fields. We keep them and encode the missing values as a category of their own (``Missing''), instead of imputing a value that never existed.}
+
+% =========================================================================
+\section{Data preparation}
+\label{sec:preparation}
+% =========================================================================
+
+\where{src/taxi\_duration/data.py (scope\_filters, reversal\_records, load\_year), src/taxi\_duration/features.py, artifacts/tables/preparation\_filters.csv, understanding\_routes.csv}
+
+\subsection{Inclusion rules}
+
+The rules define the population we study. They are fixed in advance, before looking at any model result, and applied identically to every monthly file and every split.
+
+\begin{table}[H]
+  \centering
+  \caption{Rows removed by each rule in 2024, applied in order}
+  \small
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Rule & Removed & Remaining \\
+    \midrule
+    Published files & & 41,169,720 \\
+    Pickup within the file's month & 420 & 41,169,300 \\
+    Duration 1--120 min & 543,391 & 40,625,909 \\
+    Distance $>$ 0 miles & 432,995 & 40,192,914 \\
+    Distance $\leq$ 100 miles & 1,169 & 40,191,745 \\
+    Not a reversal of a charged trip & 460,245 & 39,731,500 (96.5\%) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{itemize}
+  \item \emph{Pickup within the file's month}: trips dated in another month (some back to 2002) are recording errors. The filter uses the pickup, so a trip starting on the last day of a month and ending the next day is kept.
+  \item \emph{1--120 minutes}: removes impossible durations (negative, zero) and implausible ones (a meter left running for hours).
+  \item \emph{Distance}: zero-distance trips are mostly cancelled trips; distances over 100 miles are errors.
+  \item \emph{Reversals}: duplicates of a charged trip (Section~\ref{sec:understanding}). Of the 531,815 reversal records, 460,245 survive the earlier rules and are removed here.
+\end{itemize}
+Distance and fare are used only to \emph{filter} trips, never as inputs.
+
+\subsection{Sampling}
+\label{sec:sampling}
+
+\paragraph{Sampling frame and target population.} A model learns the world described by its data. The \emph{target population} is the trips the model will meet (future trips, here 2025); the \emph{sampling frame} is the data we can access (the published trips of 2024). When the frame does not cover the population along a key dimension, the result is a \textbf{coverage bias}. A single month would be a coverage bias \emph{in time}: no summer, no Christmas, one weather pattern. This is why the frame is a whole year.
+
+\paragraph{Random sampling.} Forty million trips a year are more than needed to learn, and slow to train on. We take a uniform random 10\% of each month. Random sampling is statistically unbiased (the sample distribution matches the population for a large enough sample) and is the standard way to reduce size, but it has known limits: it treats all records as equally important, its proportions hold only on average, and \emph{it may miss rare cases}.
+
+\paragraph{Stratification by month.} Sampling 10\% \emph{within} each month is a proportional \textbf{stratified sample}, with months as strata: every season is represented exactly in proportion, not only on average. The result is 3,973,151 trips for 2024 and 4,593,279 for 2025.
+
+\paragraph{What the sample misses.} We measured this risk directly (\texttt{understanding\_routes.csv}). Of the 49,990 routes of the complete 2024 data, the sample contains 32,039: \textbf{17,951 routes (36\%) are missing}, but they carry only \textbf{0.2\% of trips} (a median of 3 trips in the whole year). For such a route the explainable features fall back to the borough-pair median (Section~\ref{sec:fe}), so the model still gets a reasonable estimate.
+
+\keyidea{Training data can be sampled; risk measurements cannot. The privacy analysis (Section~\ref{sec:privacy}) uses complete, unsampled data, because uniqueness depends on how many trips there are: on a 10\% sample, far more trips would look unique than in the published data.}
+
+\subsection{Encoding}
+
+\paragraph{Native categories.} LightGBM handles nominal attributes directly: when it considers splitting on a categorical feature, it orders the categories by their effect on the target (accumulated gradients) and looks for the best way to divide them into two groups. No one-hot encoding is needed.
+
+\paragraph{Missing values} become their own category, as justified above.
+
+\paragraph{Target encoding.} Target encoding replaces a category with a statistic of the target computed on that category, for example a route with its median duration. It turns tens of thousands of route IDs into one meaningful number (``this route usually takes 14 minutes'').
+
+The danger is \textbf{target leakage}: if a trip's own duration is used to compute its route's median, the feature partly contains the answer. In training the model would trust the feature too much, and it would perform worse on new trips. We prevent this with an \textbf{out-of-fold} scheme:
+\begin{itemize}
+  \item each training month is encoded with statistics computed on the \emph{other} training months;
+  \item every other row (validation month, test year) is encoded with statistics from \emph{all} training months.
+\end{itemize}
+So no trip ever contributes to its own feature. Inside cross-validation (next section) the ``training months'' are those of the fold, so the validation month never leaks into its own features either.
+
+\subsection{Split and time-series cross-validation}
+
+\paragraph{Why not a random split.} A random split would put trips from the same hour, sometimes from the same traffic jam, in both training and test, making the test easier than reality. Every split here is chronological: the model is always evaluated on months it has never seen.
+
+\paragraph{Time-series cross-validation on 2024.} Cross-validation estimates how well a configuration generalises and how much that varies. With time series it must respect time order, so we use an \emph{expanding window}:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+  \toprule
+  Fold & Training months & Validation month \\
+  \midrule
+  1 & January--March & April \\
+  2 & January--May & June \\
+  3 & January--July & August \\
+  4 & January--September & October \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+Each fold rebuilds the target-encoded features from its own training months and records the MAE on its validation month. The number of trees is chosen by early stopping on a random 5\% holdout of the fold's \emph{training} months, exactly as for the final model: if early stopping used the validation month, the number of trees would be tuned on the very score being reported, which makes it slightly optimistic. The folds give a mean and a standard deviation of MAE: how much the error varies across seasons. They cannot test the month slowdown: the validation month is never among the training months, so its slowdown is unknown and set to 1.0. For this reason cross-validation only reports; it does not choose the final model.
+
+\paragraph{Final model and test.} A random 5\% of the 2024 trips is set aside as a \emph{holdout}; it contains every month, so the month slowdown is active there. The final model and its target statistics are learned on the other 95\%, and the number of trees is chosen by early stopping on the holdout (at most 4,000). The model is then tested once on all of 2025.
+
+\paragraph{Is a difference real?} Each test MAE is a single number. To know whether the gap between two feature sets is larger than chance, a \emph{paired bootstrap} resamples the test set many times (2,000) and recomputes the MAE difference each time; the central 95\% of those differences is the interval. Whole days are resampled rather than single trips, because trips of the same day share traffic and weather and are not independent. An interval that excludes zero means the difference is beyond chance.
+
+\paragraph{How optimistic is the test?} The inclusion rules use duration, distance and fare, which are unknown at pickup. A deployed model would also meet the trips these rules remove (a meter left running, a cancelled trip), so the test MAE describes the population the rules define and is optimistic for live traffic.
+
+% =========================================================================
+\section{Modeling}
+% =========================================================================
+
+\where{src/taxi\_duration/modeling.py}
+
+\subsection{The model: LightGBM}
+\label{sec:model}
+
+\paragraph{Gradient boosting.} A gradient-boosted ensemble builds many small decision trees one after the other. Each new tree $h_m$ corrects the errors of the current model:
+\[
+F_m(x) = F_{m-1}(x) + \eta \, h_m(x),
+\]
+where $\eta$ is the \emph{learning rate}. With the L1 loss, each tree is fitted to the \emph{direction} that reduces the absolute error (the sign of $y - F_{m-1}(x)$), and LightGBM then sets each leaf's value to the median error of the trips in that leaf. The prediction is the sum of all trees.
+
+\paragraph{Why LightGBM for this data.}
+\begin{itemize}
+  \item It handles nominal attributes with hundreds of levels natively.
+  \item Trees capture interactions automatically (hour $\times$ day type, Figure~\ref{fig:hour}).
+  \item It trains on millions of trips in minutes.
+  \item TreeSHAP computes \emph{exact} Shapley values for tree ensembles (Section~\ref{sec:xai}).
+\end{itemize}
+
+\paragraph{Configuration.}
+\begin{itemize}
+  \item \texttt{objective = regression\_l1}: minimises MAE directly.
+  \item \texttt{num\_leaves = 63}: maximum leaves per tree, which controls how complex each tree can be.
+  \item \texttt{learning\_rate = 0.15}: how much each tree contributes.
+  \item \texttt{subsample = colsample\_bytree = 0.9}: each tree sees a random 90\% of the rows and of the features, which reduces overfitting.
+  \item \texttt{min\_child\_samples = 100}, \texttt{reg\_lambda = 1}: regularisation.
+  \item At most 4,000 trees; \textbf{early stopping} ends training after 100 rounds without improvement of the MAE on a random 5\% holdout of the training rows (in each fold and for the final model), and keeps the best iteration.
+  \item The same hyperparameters for every feature set, so that only the data change between them.
+\end{itemize}
+
+\paragraph{A note on the learning rate.} The learning rate trades accuracy for speed. On the standard set, 0.15 trains about four times faster than 0.06 for a 0.4\% higher MAE, which changes no conclusion. An adaptive learning rate (starting high and halving it whenever validation stopped improving) was also tested and gave no benefit: in boosting, trees added early with large steps cannot be undone later.
+
+\subsection{Reference models}
+
+\paragraph{Training median.} Predicts the same value (the 2024 median) for every trip. It is the lower bound: any useful model must beat it.
+
+\paragraph{Log-linear glass box.} A \emph{glass box} is a model that is interpretable by itself, because it is simple enough to read entirely. Ours is a linear regression on the logarithm of duration:
+\[
+\log(\text{duration}) = \beta_0 + \beta_1 \log(\text{typical}) + \beta_2 \log(\text{hour slowdown}) + \beta_3 \log(\text{month slowdown}) + \sum_{j} \beta_j\, \text{flag}_j ,
+\]
+with flags \texttt{airport\_trip}, \texttt{same\_zone}, \texttt{rush\_hour}, \texttt{night}, \texttt{weekend}, \texttt{holiday}: nine coefficients in all. Back in minutes it becomes a product:
+\[
+\text{duration} = e^{\beta_0} \cdot \text{typical}^{\beta_1} \cdot \text{hour slowdown}^{\beta_2} \cdot \text{month slowdown}^{\beta_3} \cdot \prod_j e^{\beta_j \text{flag}_j}.
+\]
+The fitted coefficients are $\beta_1 = 1.06$, $\beta_2 = 1.00$ and $\beta_3 = 1.29$; the holiday flag has $-0.13$ (holiday trips about 12\% shorter), and the other flags are tiny. In a log--log model a coefficient is an \emph{elasticity}: if a route usually takes 10\% longer, the prediction grows by about 10.6\%. The whole model reads: \emph{duration $\approx$ the route's typical time $\times$ the slowdown at that hour $\times$ the slowdown in that month}.
+
+The glass box measures how much accuracy a fully transparent model reaches (MAE 4.24 vs.\ 3.91 for LightGBM on the same features), and is the model we can train with differential privacy (Section~\ref{sec:dp}).
+
+\keyidea{The log-linear model is \emph{not} LIME. LIME fits a small linear model around \emph{one} prediction of a black box, as an approximate local explanation. Our log-linear model is itself the predictor, trained on the real data, and its nine coefficients are an exact, global description of it.}
+
+\subsection{Feature engineering}
+\label{sec:fe}
+
+\where{src/taxi\_duration/features.py, scripts/run\_feature\_engineering.py, artifacts/tables/feature\_engineering*.csv}
+
+All feature sets start from the same seven attributes known at pickup: pickup time, pickup zone, dropoff zone, vendor, rate code, store-and-forward flag, passengers. The only extra sources are the zone lookup and, for target encodings, the durations of training trips.
+
+\paragraph{Raw (9 inputs): the baseline.} The six non-time attributes as they are, plus hour, weekday and month parsed from the pickup time. No domain knowledge, only parsing. The pickup time is not passed as a single number (e.g.\ minutes since 1 January 2024): a tree splits on thresholds learned from training values, and every test timestamp is larger than every training timestamp, so the model would treat all test trips as if they happened at the last training instant and could not learn time of day or season at all (test MAE 4.78 instead of 3.82).
+
+\paragraph{Standard engineered (28 inputs).} The 9 inputs of Raw plus 19 conventional features, listed in Table~\ref{tab:standard}.
+
+\begin{table}[!tbp]
+  \centering
+  \caption{The 28 inputs of the standard engineered set}
+  \label{tab:standard}
+  \small
+  \begin{tabular}{@{}l>{\raggedright\arraybackslash}p{4.4cm}>{\raggedright\arraybackslash}p{7.2cm}@{}}
+    \toprule
+    Group & Feature & Meaning \\
+    \midrule
+    Raw (6) & \texttt{PULocationID}, \texttt{DOLocationID} & pickup and dropoff zone IDs, as categories \\
+     & \texttt{VendorID} & taximeter vendor, as a category \\
+     & \texttt{RatecodeID} & tariff, as a category \\
+     & \texttt{store\_and\_fwd\_flag} & record stored in the vehicle before sending, as a category \\
+     & \texttt{passenger\_count} & number of passengers \\
+    \midrule
+    Parsed time (3) & \texttt{pickup\_hour} & hour of pickup, 0--23 \\
+     & \texttt{pickup\_dayofweek} & weekday, 0 = Monday to 6 = Sunday \\
+     & \texttt{pickup\_month} & month, 1--12 \\
+    \midrule
+    Calendar (5) & \texttt{pickup\_day} & day of month, 1--31 \\
+     & \texttt{is\_weekend} & Saturday or Sunday \\
+     & \texttt{is\_rush\_hour} & weekday, 7:00--10:00 or 16:00--19:00 \\
+     & \texttt{is\_night} & 22:00--6:00 \\
+     & \texttt{is\_holiday} & US federal holiday \\
+    \midrule
+    Cyclical time (5) & \texttt{hour\_sin}, \texttt{hour\_cos} & $\sin$ and $\cos$ of $2\pi\cdot\text{hour}/24$, so that 23:00 is close to 00:00 \\
+     & \texttt{dow\_sin}, \texttt{dow\_cos} & $\sin$ and $\cos$ of $2\pi\cdot\text{weekday}/7$, so that Sunday is close to Monday \\
+     & \texttt{part\_of\_day} & night (0--5), morning (6--11), midday (12--16), evening (17--21), late evening (22--23) \\
+    \midrule
+    Space (9) & \texttt{PU\_borough}, \texttt{DO\_borough} & borough of pickup and dropoff, from the zone lookup \\
+     & \texttt{PU\_zone}, \texttt{DO\_zone} & zone name of pickup and dropoff, from the zone lookup \\
+     & \texttt{same\_borough} & pickup and dropoff in the same borough \\
+     & \texttt{same\_zone} & pickup and dropoff in the same zone \\
+     & \texttt{PU\_is\_airport}, \texttt{DO\_is\_airport} & pickup or dropoff at JFK, LaGuardia or Newark \\
+     & \texttt{route} & (pickup zone, dropoff zone) pair, as a category \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The set is redundant, as engineered sets often are: the zone name repeats the zone ID, the hour appears as a number, a sine, a cosine and a part of day, and ``where'' is encoded five times (IDs, boroughs, zone names, same-borough/zone, route). This redundancy is what makes its explanations scattered (Section~\ref{sec:xai}).
+
+\paragraph{Explainable engineered (13 inputs).} Each feature has a one-sentence meaning; no raw identifier or timestamp is given to the model (Table~\ref{tab:explainable}).
+
+\begin{table}[!tbp]
+  \centering
+  \caption{The explainable features}
+  \label{tab:explainable}
+  \small
+  \begin{tabular}{@{}>{\raggedright\arraybackslash}p{4.2cm}>{\raggedright\arraybackslash}p{6.3cm}>{\raggedright\arraybackslash}p{4cm}@{}}
+    \toprule
+    Feature & Meaning & Computed from \\
+    \midrule
+    \texttt{route\_typical\_min} & usual duration of this route & both zones, training durations \\
+    \texttt{route\_familiarity\_log} & how many past trips that estimate rests on & both zones \\
+    \texttt{hour\_week\_slowdown} & trips at this hour of the week take $x$ times their usual time & pickup time, training durations \\
+    \texttt{month\_slowdown} & trips in this month take $x$ times their usual time & pickup time, training durations \\
+    \texttt{borough\_pair} & e.g.\ Queens$>$Manhattan & both zones, lookup \\
+    \texttt{airport\_trip} & either end at JFK, LaGuardia or Newark & both zones \\
+    \texttt{same\_zone} & pickup zone equals dropoff zone & both zones \\
+    \texttt{rate\_code} & tariff, e.g.\ JFK flat fare & rate code \\
+    \texttt{passenger\_count} & passengers ($-1$ if missing) & passengers \\
+    \texttt{rush\_hour}, \texttt{night}, \texttt{weekend} & weekday 7:00--10:00 or 16:00--19:00; 22:00--6:00; Saturday/Sunday & pickup time \\
+    \texttt{holiday} & US federal holiday & pickup time \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+All statistics come from training trips, out-of-fold for the training trips themselves:
+\begin{itemize}
+  \item \textbf{Typical duration of route $r$}, with $n_r$ training trips:
+  \[
+  \text{typical}_r = w_r \cdot \text{median}_r + (1-w_r)\cdot \text{median}_{\text{pair}(r)}, \qquad w_r = \frac{n_r}{n_r+10}.
+  \]
+  For a frequent route $w_r \approx 1$ and the route's own median is used; for a rare route the estimate is pulled toward the median of its borough pair (e.g.\ all Queens$\to$Manhattan trips), which is more reliable. This is \emph{shrinkage} with 10 ``pseudo-trips''. A never-seen route, including the 17,951 routes missing from the sample, gets the borough-pair median.
+  \item \textbf{Familiarity}: $\log(1+n_r)$, how much evidence the typical duration rests on.
+  \item \textbf{Hour-of-week slowdown} for hour-of-week $h$ (168 values, Monday 0:00 to Sunday 23:00): the median, over training trips at hour $h$, of $\text{duration}/\text{median}_{\text{route}}$. A value of 1.17 means trips at that hour take 17\% longer than usual for their route.
+  \item \textbf{Month slowdown} for month $m$: the same ratio, over training trips in month $m$. In 2024 it goes from 0.93 in January to 1.07 in December. Like the route statistics it is out-of-fold, but over five \emph{random} folds rather than months (a month's factor must come from trips of that same month): each training trip gets the value computed without its own fold. A month absent from the training data gets 1.0: in cross-validation the validation month is always unseen, so the feature only helps once the model has seen a full year.
+\end{itemize}
+\texttt{holiday} uses the US federal holiday calendar (New Year, Martin Luther King Day, Presidents' Day, Memorial Day, Juneteenth, Independence Day, Labor Day, Columbus Day, Veterans Day, Thanksgiving, Christmas): 2.2\% of trips.
+
+
+\begin{table}[!tbp]
+  \centering
+  \caption{Performance of each feature set (MAE in minutes)}
+  \label{tab:fe-results}
+  \small
+  \begin{tabular}{@{}lrrrrrr@{}}
+    \toprule
+    Features & $n$ & Trees & Size & CV 2024 & Test 2025 & $R^2$ \\
+    \midrule
+    Training median & 0 & --- & --- & --- & 8.92 & $-0.10$ \\
+    Raw (baseline) & 9 & 3,992 & 31\,MB & $3.83 \pm 0.19$ & 3.83 & 0.80 \\
+    Standard engineered & 28 & 3,996 & 261\,MB & $3.85 \pm 0.16$ & \textbf{3.77} & \textbf{0.81} \\
+    Explainable engineered & 13 & \textbf{669} & \textbf{3.9\,MB} & $4.02 \pm 0.21$ & 3.91 & 0.79 \\
+    Standard filtered (Section~\ref{sec:selection}) & 4 & 3,997 & 629\,MB & $4.29 \pm 0.21$ & 4.51 & 0.71 \\
+    Explainable filtered & 5 & 81 & 0.5\,MB & $4.27 \pm 0.22$ & 4.30 & 0.75 \\
+    Typical $\times$ slowdowns (no model) & 3 & --- & --- & --- & 4.26 & 0.73 \\
+    Log-linear model & 9 & --- & --- & --- & 4.24 & 0.74 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+In Table~\ref{tab:fe-results}, \textbf{CV 2024} is the mean $\pm$ standard deviation over the four folds and \textbf{Test 2025} the final model on the whole test year; \textbf{Size} is the saved model.
+
+\textbf{Feature engineering buys little accuracy.} The standard set is 1.5\% better than the raw baseline (MAE difference $-0.057$~min, 95\% interval $[-0.075, -0.041]$) and the explainable set 2.1\% worse ($+0.080$, $[+0.063, +0.096]$). Both intervals exclude zero, so both differences are real, but small: a few seconds per trip. In cross-validation, standard and raw are tied.
+
+\textbf{The explainable set gains in the model.} It uses 13 features with a one-sentence meaning, and early stopping ends it at 669 trees (3.9~MB). The raw and standard models reach the 4,000-tree cap without converging (the holdout keeps improving slowly, as its trips come from the same days as the training trips), at 31 and 261~MB. Their sizes, and the 1.5\% advantage of the standard set, therefore partly reflect the cap and the learning rate shared by all sets: the hyperparameters are the same for every set and were not tuned for any, which is fair for a comparison of data representations but means the capped models might still improve with more trees. They must learn every route's duration from raw zone IDs, which the explainable set receives ready-made.
+
+The three slowdown-and-typical features multiplied together, \emph{without any model}, reach 4.26 minutes; the nine-coefficient glass box reaches 4.24.
+
+\keyidea{Feature engineering here is not about squeezing out accuracy but about \emph{what the model is made of}. Thirteen readable statistics of routes, time and season cost 2\% of MAE, give a model that converges in far fewer trees, and make it explainable and usable with differential privacy.}
+
+\subsection{Feature selection}
+\label{sec:selection}
+
+\where{src/taxi\_duration/selection.py, scripts/run\_feature\_selection.py, artifacts/tables/feature\_selection.csv}
+
+Feature engineering builds new features; \emph{feature selection} keeps a subset of the features already there. There are three families of methods:
+\begin{itemize}
+  \item \textbf{Filter} methods score features from the data alone, without any model, for example by mutual information with the target. \emph{Univariate} filters score each feature on its own; \emph{multivariate} filters also check whether a feature repeats what is already selected.
+  \item \textbf{Wrapper} methods train the model on candidate subsets and keep the best one (forward selection, backward elimination, recursive feature elimination).
+  \item \textbf{Embedded} methods select while training, for example the Lasso, or trees that only split on useful features.
+\end{itemize}
+
+\paragraph{Our filter.} We apply a multivariate filter to the 28 standard features, on 200,000 training trips of 2024, so it never sees the test year or a model. Each feature gets:
+\begin{itemize}
+  \item a \textbf{relevance}: its mutual information with duration, computed as in the bivariate analysis;
+  \item a \textbf{redundancy}: the share of its information already carried by a feature kept earlier, $I(A;B)/H(A)$. It is 1 when $B$ determines $A$, for example a zone name given the zone ID, and 0 when they are independent.
+\end{itemize}
+Features are visited from the most to the least relevant. A feature is dropped as \emph{irrelevant} if its mutual information is below 0.01~nats, and as \emph{redundant} if a kept feature carries at least 90\% of its information; otherwise it is kept. The thresholds were fixed before any model was trained.
+
+\begin{table}[H]
+  \centering
+  \caption{Decision of the filter for the most relevant standard features (\texttt{feature\_selection.csv})}
+  \small
+  \begin{tabular}{@{}lrll@{}}
+    \toprule
+    Feature & MI (nats) & Shares most with & Decision \\
+    \midrule
+    \texttt{route} & 0.66 & --- & kept \\
+    \texttt{same\_borough} & 0.17 & route (100\%) & redundant \\
+    \texttt{PU\_zone}, \texttt{PULocationID} & 0.13 & route (100\%) & redundant \\
+    \texttt{RatecodeID} & 0.12 & route (52\%) & kept \\
+    \texttt{DOLocationID}, \texttt{DO\_zone} & 0.11 & route (100\%) & redundant \\
+    boroughs, airport flags, \texttt{same\_zone} & 0.02--0.10 & route (100\%) & redundant \\
+    \texttt{pickup\_hour} & 0.019 & route (13\%) & kept \\
+    \texttt{passenger\_count} & 0.017 & rate code (31\%) & kept \\
+    \texttt{store\_and\_fwd\_flag} & 0.015 & passengers (92\%) & redundant \\
+    \texttt{hour\_cos} & 0.011 & hour (94\%) & redundant \\
+    month, weekday, holiday, flags, \dots & $<$0.01 & & irrelevant \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The route determines both zones, so every zone, borough, airport and same-zone feature is redundant with it. \texttt{store\_and\_fwd\_flag} and \texttt{passenger\_count} are both missing exactly on the Flex Fare trips, so the flag adds nothing. Month, weekday, holiday and the time flags each carry less than 0.01~nats on their own.
+
+\paragraph{From the kept features to explainable features.} Each explainable feature is derived from some standard features: the route's typical duration and familiarity from the route, the slowdown from the hour (per hour of the \emph{day}, as weekday information did not survive), the rate code and passenger count from themselves. Building only those gives a \textbf{filtered explainable set of five features}.
+
+\paragraph{Results.} The filtered sets are compared with the others in Table~\ref{tab:fe-results}:
+\begin{itemize}
+  \item the 4 kept standard features give MAE 4.51 (18\% above the raw baseline);
+  \item the 5 filtered explainable features give 4.30 (12\% above), with only 81 trees;
+  \item their explanation is as concentrated and consistent as it can be: two features carry 80\% of the attribution, and SHAP and permutation importance agree perfectly and do not change across seeds (Spearman's $\rho = 1$, Section~\ref{sec:xai}), although with only five features a perfect rank correlation is easy to reach.
+\end{itemize}
+
+\paragraph{What the filter misses.} The accuracy lost is not spread evenly. The error grows towards December (5.18 against 4.67 for the 13 features), and the local explanations show why: without the month slowdown the January trip from JFK is no longer corrected for light winter traffic (62.5 minutes predicted against 54.0), and without the holiday flag the Christmas trip is predicted at 21.1 minutes against 10.5. Season and holidays move every trip by a few percent, too little for a pairwise mutual information to notice; weekday matters only together with the hour. Effects that are small trip by trip or that act only jointly escape a filter, which is why the 13 domain-driven features remain the main set.
+
+\keyidea{The filter keeps the route and the hour of day first. These are also exactly the quasi-identifiers of the tip attack (Section~\ref{sec:privacy}): the information that makes a prediction accurate is the information that identifies a passenger.}
+
+\subsection{Error by month: seasonality and dataset shift}
+\label{sec:shift}
+
+\where{artifacts/tables/feature\_engineering\_by\_month.csv, understanding\_shift.csv, artifacts/figures/mae\_by\_month.pdf}
+
+Figure~\ref{fig:mae-month} shows the test MAE month by month. Every model behaves the same way: the error grows from about 3.2 minutes in January 2025 to 4.3 (standard) to 4.7 (explainable) in December. In cross-validation, too, October is the hardest month (4.03--4.27 against 3.66--3.80 in August).
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{mae_by_month}
+  \caption{Test MAE for each month of 2025.}
+  \label{fig:mae-month}
+\end{figure}
+
+\paragraph{Dataset shift.} A model is trained on data from the sampling frame and deployed on the target population. \emph{Dataset shift} occurs when the two distributions differ, in one of three parts of the joint distribution $P(X, Y)$:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lll@{}}
+  \toprule
+  Type & What changes & Intuition \\
+  \midrule
+  Covariate shift & the inputs $P(X)$; $P(Y \mid X)$ unchanged & same rules, different world \\
+  Label shift & the target frequencies $P(Y)$; $P(X \mid Y)$ unchanged & same world, different frequencies \\
+  Concept drift & the input--target relation $P(Y \mid X)$ & the rules of the world have changed \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+Concept drift is further divided by how it unfolds: \emph{sudden} (a new regulation), \emph{gradual}, \emph{incremental} (slow change through intermediate states) and \emph{recurring} (old concepts come back, often seasonally). Covariate shift alone is also called \emph{virtual drift}: the rules still hold, but the model works in regions poorly covered by its training data.
+
+\paragraph{Our data contain two different shifts.}
+\begin{enumerate}
+  \item \textbf{Seasonality is recurring concept drift.} The relation between a trip and its duration changes with the month (the same route takes 15\% longer in December than in January) and comes back every year. The model can learn it because it trains on a whole year and receives \texttt{month\_slowdown}.
+  \item \textbf{The change between 2024 and 2025 is covariate shift.} To separate the two possibilities we compared, month by month (\texttt{understanding\_shift.csv}):
+  \begin{itemize}
+    \item \emph{Concept drift test}: the median duration of the \emph{same route in the same month}, 2025 against 2024 (routes with at least 30 trips in both years). The difference stays between $-1.5\%$ and $+1.1\%$ in every month: \textbf{the rules have not changed}.
+    \item \emph{Covariate shift test}: the mix of trips. From spring 2025, trips involving the outer boroughs rise from 16--19\% to 20--24\%, and the median distance from 1.8 to 2.0 miles: \textbf{the world has changed}. These longer trips raise the overall median by 5--9\%.
+  \end{itemize}
+\end{enumerate}
+The shift is gradual: small in March and April, clear from May. Its cause cannot be determined from the data alone. Congestion pricing started on 5 January 2025, but the change begins months later, so attributing it to the toll would be a guess.
+
+\paragraph{Why the standard alarm did not ring.} The \textbf{Population Stability Index} (PSI) compares the distribution of a variable in a reference period ($r$) and a current period ($c$), after dividing it into bins:
+\[
+\text{PSI} = \sum_{\text{bins}} (c_i - r_i)\,\ln\frac{c_i}{r_i},
+\]
+with the usual reading: below 0.10 no significant shift, 0.10--0.25 moderate, above 0.25 significant. On the route mix (top 200 routes plus ``other'') the PSI stays around 0.01, and on distance bands below 0.03: well under the alarm, every month. Each variable changes a little, yet together the changes move the median duration by 5--9\% and the error by about a minute.
+
+\keyidea{Under covariate shift the old labels are still correct, so the remedy is in the data, not the model: retrain on more recent months, or re-weight the training trips to match the new mix. And a univariate drift alarm can stay silent while the outcome moves: monitoring the error itself, by month and by route familiarity, is what reveals it.}
+
+% =========================================================================
+\section{Explainability}
+\label{sec:xai}
+% =========================================================================
+
+\where{src/taxi\_duration/explainability.py, scripts/run\_explainability.py, artifacts/tables/explainability\_*}
+
+\subsection{Shapley values and TreeSHAP}
+
+A \textbf{Shapley value} distributes a prediction among the features, using an idea from cooperative game theory. Each feature is a ``player''; the ``payoff'' of a set $S$ of features is the model's expected prediction when only those features are known. The Shapley value of feature $j$ is its average marginal contribution over all orders in which features can be revealed:
+\[
+\phi_j = \sum_{S \subseteq F\setminus\{j\}} \frac{|S|!\,(|F|-|S|-1)!}{|F|!}\,\bigl[v(S\cup\{j\}) - v(S)\bigr].
+\]
+The key property is \textbf{efficiency}: the contributions add up exactly to the prediction,
+\[
+f(x) = \phi_0 + \sum_j \phi_j ,
+\]
+where $\phi_0$ is the base value (average prediction). Contributions are in the model's units, here minutes.
+
+Computing Shapley values exactly is exponential in the number of features. \textbf{TreeSHAP} exploits the structure of decision trees to compute them exactly in polynomial time. We use LightGBM's built-in implementation (\texttt{predict(..., pred\_contrib=True)}).
+
+\subsection{Global importance}
+
+\begin{itemize}
+  \item \textbf{Mean absolute SHAP}: average of $|\phi_j|$ over 5,000 random test trips of 2025. It says how many minutes, on average, feature $j$ moves a prediction. Dividing by the total gives each feature's \emph{share} of the attribution.
+  \item \textbf{Permutation importance}: shuffle one feature's values among 40,000 test trips (breaking its link with the target) and measure how much MAE increases; repeat ten times and average. It is model-agnostic and measures how much the model's \emph{accuracy} relies on a feature.
+\end{itemize}
+Using two methods based on different principles is a check: if they agree, the explanation is more trustworthy.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{shap_shares}
+  \caption{Share of SHAP attribution per feature, standard vs.\ explainable set.}
+  \label{fig:shap}
+\end{figure}
+
+\subsection{Measuring explanation quality}
+
+\begin{itemize}
+  \item \textbf{Concentration}: how many features are needed to cover 80\% of the attribution. Fewer means an explanation a person can keep in mind.
+  \item \textbf{Agreement}: how similar the SHAP ranking and the permutation ranking of the features are. High means the two methods tell the same story (a proxy for faithfulness).
+  \item \textbf{Stability}: how similar the SHAP rankings of models trained with five different random seeds are, averaged over every pair of seeds. High means the explanation does not change by chance.
+\end{itemize}
+Two rankings are compared in two ways:
+\begin{itemize}
+  \item \textbf{Spearman's $\rho$}: the Pearson correlation of the two rankings (the same rank correlation used in the bivariate analysis); 1 means identical rankings, 0 no relation;
+  \item \textbf{top-3 overlap}: how many of the three most important features the two rankings share, out of three. It ignores the order of unimportant features, which matters little to a reader.
+\end{itemize}
+
+\begin{table}[H]
+  \centering
+  \caption{Explanation quality}
+  \small
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    & Standard & Explainable \\
+    \midrule
+    Features for 80\% of attribution & 9 & \textbf{3} \\
+    Share of top-3 features & 0.52 & \textbf{0.82} \\
+    Agreement with permutation (Spearman's $\rho$) & \textbf{0.98} & 0.86 \\
+    Agreement with permutation (top-3 overlap) & \textbf{1.00} & 0.67 \\
+    Stability across 5 seeds (Spearman's $\rho$) & 0.98 & 0.96 \\
+    Stability across 5 seeds (top-3 overlap) & \textbf{1.00} & 0.87 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Comparing like with like: feature groups.} Two problems affect the measures above. A rank correlation over 28, 13 or 5 features is not comparable across sets: with five features there are only a handful of possible orders, so a perfect correlation is easy. And SHAP and permutation importance are known to disagree on correlated features, because shuffling one of two redundant features barely hurts the model (the other still carries the information), while SHAP still gives it credit. To measure both effects, every feature is assigned to one of five groups shared by all sets, by the fact it encodes:
+\begin{itemize}
+  \item \emph{where}: zones, boroughs, route, airport and same-zone flags, typical duration, familiarity;
+  \item \emph{time of day and week}: hour, weekday, their sine and cosine, part of day, rush/night/weekend flags, hour slowdown;
+  \item \emph{season}: month, day of month, holiday, month slowdown;
+  \item \emph{tariff}: rate code;
+  \item \emph{other}: passengers, vendor, store-and-forward flag.
+\end{itemize}
+A group's SHAP value for one trip is the sum of its members' values (Shapley values add up), and its permutation importance is measured by shuffling all members \emph{together}, with the same row order, so redundant members cannot stand in for each other (\texttt{explainability\_groups.csv}).
+
+\begin{table}[H]
+  \centering
+  \caption{Agreement between SHAP and permutation importance, per feature and per group (Spearman's $\rho$)}
+  \small
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    & Standard & Explainable & Explainable filtered \\
+    \midrule
+    Per feature & 0.98 (28) & 0.86 (13) & 1.00 (5) \\
+    Per group & \textbf{1.00} (5) & 0.90 (5) & 1.00 (4) \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+For the standard set, grouping raises agreement from 0.98 to a perfect 1.00: its disagreement came entirely from redundancy, as shuffling \texttt{PU\_zone} alone hurts little while \texttt{PULocationID} still knows the zone. For the explainable set, agreement rises from 0.86 to 0.90; the one remaining swap is season against tariff, the month-slowdown effect described below. In all three sets the most important group, \emph{where}, is the same for both methods.
+
+\paragraph{Why the standard set is more scattered: correlated features.} When several features encode the same fact, the model can use any of them, and SHAP divides the credit among them. In the standard set, ``where the trip goes'' is spread over \texttt{same\_borough} (27\%), \texttt{route} (16\%), \texttt{DOLocationID} (9\%) and \texttt{PULocationID} (6\%); ``when'' is spread over the hour, its sine and cosine and the month. A statement like ``\texttt{hour\_cos} adds 0.9 minutes'' is also hard to act on. In the explainable set each fact has one feature: \texttt{route\_typical\_min} alone carries 60\% of the attribution, \texttt{hour\_week\_slowdown} 16\% and \texttt{month\_slowdown} 6\%.
+
+\paragraph{Why both sets are about equally stable.} Models trained with different seeds see slightly different random subsets of rows and features at each tree. When two features carry overlapping information, one seed may lean on one and another seed on the other, so their SHAP values move. In the standard set this happens among the zone encodings (\texttt{PULocationID}, \texttt{DOLocationID}, zone names), but the top three (\texttt{same\_borough}, \texttt{route}, \texttt{DOLocationID}) never change. In the explainable set \texttt{borough\_pair} overlaps with the route's typical duration, whose fallback is the borough-pair median: its SHAP varies by 0.18 minutes across seeds and sometimes enters the top three. Rate code, familiarity and borough pair also have almost equal importance, so their order swaps. The result is a similar $\rho$ (0.96 against 0.98) and a slightly lower top-3 overlap (0.87 against 1.00). With only two seeds, an earlier version of this analysis had found the explainable set more stable; five seeds do not confirm it.
+
+\paragraph{Why the explainable set agrees less with permutation.} The two methods measure different things:
+\begin{itemize}
+  \item SHAP measures how much a feature \emph{moves the prediction}, on average over trips, compared with the average prediction;
+  \item permutation measures how much the \emph{error grows} when the feature is replaced by another trip's value.
+\end{itemize}
+A feature can move predictions a lot and still matter little for the error. For each explainable feature, Table~\ref{tab:shap-perm} compares the two quantities, both in minutes.
+
+\begin{table}[H]
+  \centering
+  \caption{SHAP and permutation importance in the explainable set (minutes, \texttt{explainability\_global.csv})}
+  \label{tab:shap-perm}
+  \small
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    Feature & Mean $|\text{SHAP}|$ & MAE increase when shuffled & Ratio \\
+    \midrule
+    \texttt{route\_typical\_min} & 7.47 & 7.60 & 1.02 \\
+    \texttt{hour\_week\_slowdown} & 2.07 & 1.09 & 0.53 \\
+    \texttt{month\_slowdown} & 0.74 & 0.18 & \textbf{0.25} \\
+    \texttt{rate\_code} & 0.50 & 0.34 & 0.68 \\
+    \texttt{route\_familiarity\_log} & 0.49 & 0.43 & 0.87 \\
+    \texttt{borough\_pair} & 0.47 & 0.43 & 0.90 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\texttt{month\_slowdown} is third by SHAP but sixth by permutation, and the swap alone lowers the agreement. The reason is how the absolute error reacts to a shift. The month moves \emph{every} prediction by a little, between $-7\%$ and $+7\%$ of the route's time, about 0.7 minutes on average. The typical error of a trip is about 4 minutes. When the month's correction is removed, a trip predicted 4 minutes too long may become 4.7 or 3.3 minutes too long: the absolute error goes up for some trips and down for others, and the net increase is small (0.18 minutes). Shuffling \texttt{route\_typical\_min} instead moves predictions by many minutes, far beyond the trip's own error, so nearly all of that movement becomes error (ratio 1.02). Rate code and borough pair are in between: their effect is small on most trips but large on the few airport and outer-borough trips, where it does reduce the error.
+
+The covariate shift of 2025 may add to this. The monthly factors are learned on 2024; on the same route they still hold in 2025 (Section~\ref{sec:shift}), but in 2025 more of the error comes from the changed mix of trips, which no month factor can correct, so the month's share of the error to fix is smaller. This second effect cannot be separated from the first with the data at hand.
+
+In the standard set agreement is higher because its features carry large, concentrated effects (same borough, route, zone identifiers), for which moving the prediction and changing the error go together, as for the typical duration of a route.
+
+\subsection{Local explanations}
+
+For each case type we take a trip whose duration is closest to the group's median, drawn at random among ties, to avoid cherry-picking.
+
+\paragraph{JFK $\to$ Manhattan, Tuesday 14 January 2025, 16:20.} Actual duration 54.0 minutes, predicted 49.6:
+
+\begin{center}
+\small
+\begin{tabular}{@{}lr@{}}
+  \toprule
+  Base value (average prediction) & 16.1 \\
+  + route usually takes 48.8 minutes (\texttt{route\_typical\_min}) & +35.6 \\
+  + slowdown 1.17$\times$ at this hour (\texttt{hour\_week\_slowdown}) & +3.0 \\
+  + rush hour & +0.7 \\
+  $-$ rate code (JFK flat fare) & $-0.7$ \\
+  $-$ January, a fast month (\texttt{month\_slowdown} 0.93) & $-6.5$ \\
+  + other features (net) & +1.4 \\
+  \midrule
+  Prediction & 49.6 \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+A dispatcher can read this directly: ``this route usually takes 49 minutes, at this hour it is 17\% slower, but in January traffic is lighter''.
+
+\paragraph{Christmas Day.} A Manhattan trip on 25 December 2025 at 13:20 (actual 10.5 minutes, predicted 15.2): the holiday flag subtracts 5.6 minutes, the largest single contribution, while the route's typical time and the hour slowdown add 3.3 and 1.8.
+
+\paragraph{What explanations reveal about limits.}
+\begin{itemize}
+  \item The largest test error is a same-zone trip in zone 158 lasting 118.9 minutes, predicted at 4.2. Its explanation is unremarkable: short same-zone route, normal hour. Nothing in the inputs suggests a two-hour trip, so the error is most likely in the data (a meter left running), not in the model.
+  \item MAE depends strongly on how familiar the route is (\texttt{explainability\_errors.csv}): 8.2 minutes on routes with at most 10 past trips (220,020 test trips), 5.1 with 11--100 (314,274) and 3.6 with more than 100 (4,058,985). The model is weakest where its main feature rests on little evidence, and the 2025 covariate shift pushes more trips toward exactly those routes.
+\end{itemize}
+
+% =========================================================================
+\section{Privacy}
+\label{sec:privacy}
+% =========================================================================
+
+\where{src/taxi\_duration/privacy.py, scripts/run\_privacy.py, artifacts/tables/privacy\_*.csv}
+
+\subsection{Threat model}
+
+\begin{itemize}
+  \item \textbf{Direct identifiers} (name, phone, card number): not present in the TLC data.
+  \item \textbf{Quasi-identifiers} (QIs): attributes that are harmless alone but can identify a person in combination with outside knowledge. Here: \emph{pickup time, pickup zone, dropoff zone}. Someone who saw you get into a taxi knows two of them.
+  \item \textbf{Sensitive attributes}: facts whose disclosure can harm. Here: the \emph{destination} and the \emph{tip}.
+\end{itemize}
+Removing names is not anonymisation: the 2014 NYC case shows that times and places alone are enough.
+
+\paragraph{Two attacks.} What an attacker can learn depends on how much of the trip they have observed, so two attacks are analysed separately throughout, named after what they try to learn:
+\begin{itemize}
+  \item \textbf{Destination attack.} The attacker saw the passenger \emph{board} (e.g.\ a photo at the pickup). Quasi-identifiers: pickup time and pickup zone. Sensitive attribute: the \emph{destination zone}, which the attacker does not know.
+  \item \textbf{Tip attack.} The attacker saw the passenger \emph{board and leave}. Quasi-identifiers: pickup time, pickup zone and dropoff zone. The destination is no longer a secret, so the sensitive attribute is the \emph{tip band} (below).
+\end{itemize}
+
+\paragraph{How the tip is measured.} In the data the tip is an amount in dollars. For the privacy analysis it is expressed as a \emph{share of the fare} and grouped in four bands: \emph{none} (0\%), \emph{below 15\%}, \emph{15--25\%} and \emph{above 25\%} (the fare in the denominator is floored at \$1, which avoids dividing by zero or negative fares), because:
+\begin{itemize}
+  \item a share is what makes a tip revealing: \$5 is generous on a \$10 fare and stingy on a \$70 one;
+  \item l-diversity and t-closeness work on categories; with exact amounts nearly every value in a group would differ, and the checks would say nothing.
+\end{itemize}
+Tips are recorded only for card payments (cash tips appear as zero), so every analysis of the tip uses \emph{card trips} only. In the release join (below), instead, the tip is used as an exact dollar amount, because there it serves as a join key.
+
+\paragraph{Which data.} Risk is measured on \textbf{complete, unsampled} published data, because uniqueness depends on how many trips there are: one month of the test year, October 2025 (4,161,307 trips), for the audit, and its week of 6--12 October (946,035 trips) for the attacks.
+
+\subsection{Formal criteria}
+
+All three criteria look at \emph{QI groups}: sets of records with identical quasi-identifiers.
+
+\paragraph{k-anonymity.} A release is $k$-anonymous if every QI group contains at least $k$ records. Then an attacker who knows a person's QIs cannot narrow them down to fewer than $k$ records. We use $k=5$ and report the share of trips that are \emph{unique} (group of size 1) and in groups smaller than 5.
+
+\paragraph{Distinct l-diversity.} k-anonymity fails if all records in a group share the same sensitive value (\emph{homogeneity attack}): knowing the group reveals the value. Distinct $l$-diversity requires at least $l$ different sensitive values in every group. We use $l=2$.
+
+\paragraph{t-closeness.} Even with diversity, a group's distribution can differ a lot from the overall one, which still teaches the attacker something. $t$-closeness requires the distance between each group's distribution $P_E$ and the overall distribution $Q$ to be at most $t$. With the Earth Mover's Distance and the same distance between any two categories, the distance becomes the \emph{total variation distance}:
+\[
+\text{TVD}(P_E, Q) = \tfrac{1}{2}\sum_{c} |P_E(c) - Q(c)| .
+\]
+We use $t=0.3$. l-diversity and t-closeness are checked after suppressing groups smaller than $k$, as a $k$-anonymous release would.
+
+\begin{table}[!tbp]
+  \centering
+  \caption{Audit of the published data, October 2025, zones (\texttt{privacy\_audit.csv}), \% of trips}
+  \label{tab:audit}
+  \small
+  \begin{tabular}{@{}llrrrr@{}}
+    \toprule
+    Attack & Time & Unique & Group $<5$ & Fails $l=2$ & Fails $t=0.3$ \\
+    \midrule
+    Destination & minute & 19.3 & 62.6 & 0.0 & 100.0 \\
+     & hour & 0.7 & 2.7 & 0.0 & 90.8 \\
+     & 3 hours & 0.2 & 1.0 & 0.0 & 76.5 \\
+    Tip (card trips) & minute & 91.1 & 100.0 & 17.8 & 17.5 \\
+     & hour & 21.6 & 54.4 & 6.9 & 21.2 \\
+     & 3 hours & 11.2 & 28.7 & 2.8 & 19.0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+For the destination attack (Table~\ref{tab:audit}), 19.3\% of trips are unique on exact minute and pickup zone, and almost none (0.7\%) at hourly detail. Diversity is never a problem, as from each zone and hour trips go to many destinations, but the destination fails t-closeness for most trips at any time detail. For the tip attack, 91.1\% of card trips are unique on exact minute and both zones. At hourly detail, 6.9\% are in groups where everyone tipped in the same band: the tip is revealed even though the group has 5 or more trips (l-diversity fails).
+
+The t-closeness failure for the destination attack is not a defect of the data but of the criterion here: where you are picked up strongly predicts where you go (Figure~\ref{fig:flows}), so a group of trips from one zone can never look like the whole city. Enforcing t-closeness would destroy exactly the information the model needs.
+
+\subsection{Cross-dataset linkage attacks}
+
+Formal criteria assume we know which attributes the attacker has. Linkage attacks test what happens when the attacker brings \emph{another dataset}.
+
+\paragraph{Sighting attack.} The external dataset is a set of sightings, e.g.\ geotagged photos, of 3,000 card-paying passengers from the attack week. Each victim is attacked twice: once with the destination attack (pickup zone and pickup time up to $\pm$2 minutes) and once with the tip attack (the same, plus the dropoff zone). The attacker searches the release for trips compatible with the sighting. We measure how often exactly one trip matches (the person is \emph{singled out}) and how often the sensitive value is revealed: for the destination attack, whether the most common destination among the matches is the true one; for the tip attack, whether all matches share the same tip band, which reveals the tip even without identifying the trip.
+
+\begin{table}[H]
+  \centering
+  \caption{Sighting attack (\texttt{privacy\_sighting\_attack.csv}), \% of victims}
+  \small
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Release format & Unique & Sensitive value revealed \\
+    \midrule
+    \multicolumn{3}{@{}l}{\emph{Destination attack (pickup time and zone known; best guess correct)}} \\
+    Published (seconds, zone) & 3.5 & 23.0 \\
+    Hour, zone & 0.1 & 11.9 \\
+    3 hours, zone & 0.0 & 10.6 \\
+    3 hours, borough & 0.0 & 6.0 \\
+    No release (base rate) & --- & 8.5 \\
+    \midrule
+    \multicolumn{3}{@{}l}{\emph{Tip attack (pickup time and both zones known; all matches agree)}} \\
+    Published (seconds, zone) & \textbf{68.0} & \textbf{78.9} \\
+    Hour, zone & 15.7 & 23.7 \\
+    3 hours, zone & 7.8 & 10.7 \\
+    3 hours, borough & 0.1 & 0.3 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The destination attack rarely singles out a trip (3.5\%), but its best guess of the destination is right in 23.0\% of cases, against 8.5\% from the pickup zone alone (the most common destination from that zone): the release almost triples what they learn. The tip attack singles out 68.0\% of trips \emph{in the format published today} and learns the tip band of 78.9\%. This is the starting point, not a result of our protections.
+
+\paragraph{Release join.} Suppose the city published two releases of the same trips, each nearly k-anonymous on its declared QIs: one with time detail (day, hour, boroughs) and one with space detail (whole week, zones). Neither alone links hour and zone. But both contain the exact fare, distance and tip, which nobody declared as quasi-identifiers. Joining on them:
+\begin{itemize}
+  \item exact fare + distance link 18.0\% of trips uniquely, recovering hour \emph{and} zones together;
+  \item adding the tip links 33.1\%;
+  \item rounding fare to \$5 and distance to one mile reduces it to 0.06\%.
+\end{itemize}
+
+\keyidea{A k-anonymity claim is only as good as the declared quasi-identifiers. Any attribute that also appears in another dataset can act as one.}
+
+\subsection{Defence 1: generalisation and suppression}
+
+\begin{itemize}
+  \item \textbf{Generalisation} coarsens QIs: exact time $\to$ hour or 3-hour block; zone $\to$ borough.
+  \item \textbf{Suppression} removes records in groups still smaller than $k$.
+\end{itemize}
+The defence targets the tip attack's quasi-identifiers (hour bucket, pickup zone, dropoff zone). Group sizes are counted on the \textbf{complete} 2024 files, month by month (a group never spans two months), and applied to the sampled training trips: counting them on the sample would make every group look ten times smaller. We then recompute the features from the generalised data, train the explainable LightGBM, and score it on the same 2025 test trips.
+
+\begin{table}[H]
+  \centering
+  \caption{Utility of k-anonymous training data (\texttt{privacy\_k\_anonymity.csv})}
+  \small
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    Training data & Trips kept (\%) & Airport trips kept (\%) & MAE \\
+    \midrule
+    Raw & 100.0 & 100.0 & 3.91 \\
+    Hour, zone, $k=5$ & 48.8 & 37.2 & 4.78 \\
+    3 hours, zone, $k=5$ & 73.8 & 67.5 & 4.54 \\
+    6 hours, zone, $k=10$ & 70.1 & 61.5 & 4.85 \\
+    3 hours, borough, $k=5$ & 99.9 & 99.7 & 6.45 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+With QIs (hour, pickup zone, dropoff zone), most groups are small, so $k=5$ forces suppression of half of the training trips, and almost two thirds of airport trips: MAE rises by 22\%. Suppression removes \emph{rare} routes first, which are exactly those where the model was already weakest (Section~\ref{sec:xai}). Generalising to boroughs keeps nearly every trip but destroys the route information: MAE rises by 65\%.
+
+\paragraph{Protection changes the explanation.} Each model trained on a k-anonymous release is explained again, on the same 5,000 test trips (\texttt{privacy\_k\_anonymity\_shap.csv}).
+
+\begin{table}[H]
+  \centering
+  \caption{Share of SHAP attribution of the explainable model under each release}
+  \small
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    Training data & Route typical & Borough pair & Rate code & Familiarity & Features for 80\% \\
+    \midrule
+    No protection & 60\% & 4\% & 4\% & 4\% & 3 \\
+    Hour, zone, $k=5$ & 53\% & 5\% & 4\% & \textbf{10\%} & 4 \\
+    3 hours, zone, $k=5$ & 57\% & 5\% & 3\% & 8\% & 3 \\
+    3 hours, borough, $k=5$ & \textbf{4\%} & \textbf{49\%} & \textbf{18\%} & 3\% & 3 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Two effects appear:
+\begin{itemize}
+  \item \textbf{Suppression} removes the small groups, which are mostly rare routes. The routes left are common, so the model leans more on familiarity to tell well-known routes from less-known ones (its share goes from 4\% to 10\%), and less on the typical duration (60\% to 53\%).
+  \item \textbf{Generalising zones to boroughs} makes the route's typical duration a borough-level number, identical for every trip between the same two boroughs. It loses its meaning (4\%), and the attribution moves to the borough pair (49\%) and to the rate code (18\%), which still tells airport flat-fare trips apart.
+\end{itemize}
+The explanation a dispatcher reads therefore depends on how the data were protected: with borough-level data, ``this route usually takes 14 minutes'' becomes ``Queens to Manhattan trips usually take\dots''.
+
+\keyidea{The route and hour are the most informative attributes, the ones the explanation rests on, and the quasi-identifiers of the tip attack. Protecting them costs accuracy and also changes what the explanation says.}
+
+\subsection{Defence 2: differential privacy}
+\label{sec:dp}
+
+\paragraph{Definition.} A randomised training algorithm $M$ is $\varepsilon$-differentially private if, for any two datasets $D$ and $D'$ differing in one person's record and any set $S$ of possible outputs,
+\[
+\Pr[M(D)\in S] \le e^{\varepsilon}\, \Pr[M(D')\in S].
+\]
+The output (here, the model) is almost the same whether or not any one person is in the data, so the model cannot reveal much about any individual. Smaller $\varepsilon$ means stronger privacy and more noise. Unlike k-anonymity, the guarantee does not depend on what the attacker knows.
+
+\paragraph{Mechanism.} Noise is calibrated to the \emph{sensitivity}: the maximum change one record can cause. That is why DP needs public \emph{bounds} on the inputs and the target. We use:
+\begin{itemize}
+  \item $\log(\text{typical}) \in [0, \log 120]$ and $\log(\text{duration}) \in [0, \log 120]$;
+  \item $\log(\text{hour slowdown})$ and $\log(\text{month slowdown}) \in [\log 0.5, \log 2]$;
+  \item flags in $[0,1]$.
+\end{itemize}
+diffprivlib's \texttt{LinearRegression} adds noise to the coefficients of the least-squares objective (the \emph{functional mechanism}) and then minimises it.
+
+\paragraph{Why on the log-linear model and not on LightGBM.} diffprivlib, the differential-privacy library we use, offers a DP random forest only for classification and DP linear regression for regression; it has no DP gradient boosting. Our task is a regression, so the glass box was the model we could train with DP.
+
+\paragraph{Budget.} Every release consumes budget, and budgets of releases on the same people add up (\emph{sequential composition}). We trained two glass boxes, on all explainable features (9 coefficients) and on the filtered ones (2 coefficients, Section~\ref{sec:selection}), three times at each $\varepsilon \in \{0.01, 0.1, 1, 10\}$. Each run is a separate experiment at its own $\varepsilon$, meant to trace the privacy--utility curve; a real release would publish a single model and spend only its own budget. diffprivlib's \texttt{BudgetAccountant} still adds up every run, as sequential composition requires, but that sum describes our experiments, not a release, and is not reported as a result.
+
+\paragraph{A demonstration.} With 3.8 million training trips the noise needed is tiny compared with the signal from $\varepsilon = 0.1$ upwards, so the near-zero cost is expected rather than surprising. The experiment is a demonstration of the curve on an interpretable model, not a proof that the pipeline is private (see below).
+
+\begin{table}[H]
+  \centering
+  \caption{DP log-linear model (\texttt{privacy\_dp.csv}), mean over three runs}
+  \small
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Model & 9 coefficients & 2 coefficients (filtered) \\
+    \midrule
+    Non-private (ordinary least squares) & 4.24 & 4.49 \\
+    DP, $\varepsilon = 0.01$ & 53.4 & \textbf{4.50} \\
+    DP, $\varepsilon = 0.1$ & 4.35 & 4.49 \\
+    DP, $\varepsilon = 1$ & 4.24 & 4.49 \\
+    DP, $\varepsilon = 10$ & 4.24 & 4.49 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+From $\varepsilon = 0.1$ DP is almost free (+3\%), and from $\varepsilon = 1$ it costs nothing. The noise needed shrinks with the number of records ($\propto 1/(n\varepsilon)$), and with 4 million trips it is negligible. At $\varepsilon = 0.01$, however, the noise on nine coefficients is large enough to make the model useless: its predictions drift toward the bounds, and the MAE reaches 53 minutes.
+
+\paragraph{Fewer features, less noise.} The glass box on the five filtered features has only two coefficients (typical duration and hour slowdown). With fewer coefficients to protect, the same $\varepsilon$ needs much less noise per coefficient, and even $\varepsilon = 0.01$ costs nothing (4.50 against 4.49 minutes). Feature selection makes differential privacy cheaper, at the price of the accuracy the filter already gave up.
+
+\paragraph{What is and is not private.} Only the nine coefficients are $\varepsilon$-differentially private. The route, hour and month statistics the model uses (for example each route's median duration) are computed from the training trips without noise, so the pipeline as a whole is not differentially private. The result also concerns the glass box, not LightGBM.
+
+\paragraph{Two different risks.} Differential privacy protects the people in the \emph{training data} from what the \emph{trained model} reveals about them. The re-identification risk measured earlier concerns the \emph{published records} themselves, which are released whether or not a model is trained; only generalisation and suppression (or not publishing) reduce it. The two defences answer different questions and neither replaces the other.
+
+% =========================================================================
+\section{Deployment, conclusion and limitations}
+\label{sec:conclusion}
+% =========================================================================
+
+\paragraph{Deployment.} A deployment plan covers four points:
+\begin{itemize}
+  \item \textbf{Service.} The explainable model is small: a table of route, hour and month statistics plus 669 trees (3.9~MB). A prediction is a few table lookups and a tree traversal, so it runs on any server.
+  \item \textbf{Retraining.} Every month, on the last twelve months, so that every season is always in the training data. The route and slowdown tables are recomputed at the same time.
+  \item \textbf{Monitoring.} Track the MAE by month and by route familiarity, and raise an alert when a month's MAE exceeds the same month of the previous year by more than 10\%. The Population Stability Index is not enough: it stayed silent during the 2025 shift (Section~\ref{sec:shift}).
+  \item \textbf{Release.} If the city republished the data, rounding fare and distance would remove the release-join attack at no cost to duration prediction; hourly times would still leave 15.7\% of trips unique for the tip attack.
+\end{itemize}
+
+\paragraph{Which representation to use.} The paper does not crown a single model; the choice depends on the priority:
+\begin{itemize}
+  \item best accuracy: LightGBM with standard features (3.77);
+  \item balance of accuracy and explanation: LightGBM with explainable features (3.91);
+  \item full transparency or differentially private coefficients: log-linear glass box (4.24).
+\end{itemize}
+
+\paragraph{Conclusion.} Engineered statistics of routes, time and season connect the three aspects: they cost 2\% of MAE against the raw baseline with a model that converges in far fewer trees, concentrate the explanation on three features, and allow a glass box whose coefficients DP barely affects. The same detail that makes features informative makes trips linkable, and protection by suppression removes the rare trips first, the ones the explanations flag as hard.
+
+\paragraph{Limitations.}
+\begin{itemize}
+  \item Two years, used through a 10\% sample for modeling; one test year.
+  \item The attacker is simulated (sightings drawn from real trips, $\pm$2 minutes).
+  \item DP covers the model coefficients, not the reference statistics.
+  \item The cause of the 2025 covariate shift is not identified.
+  \item Global importances describe the model, not causes: a large SHAP value for the slowdown does not mean that changing the hour \emph{causes} traffic.
+\end{itemize}
+
+% =========================================================================
+\section{FAQ}
+\label{sec:questions}
+% =========================================================================
+
+\begin{description}[style=nextline,leftmargin=0pt]
+\item[Why MAE and not RMSE?] Under- and over-estimates both have a cost that grows roughly linearly; RMSE would let the 2\% of trips over an hour dominate. The model also optimises MAE directly (L1 loss).
+
+\item[Why a whole year, and why test on the next one?] A single month is a coverage bias in time: no summer, no holidays, one season. Training on 2024 lets the model see every season; testing on 2025 measures what matters for deployment, performance on the future.
+
+\item[Why sample, and is it safe?] Forty million trips a year are slow to train on. A uniform 10\% per month (stratified by month) preserves the distributions; it misses 36\% of routes, but they carry 0.2\% of trips and fall back to the borough-pair median. Privacy is never measured on the sample.
+
+\item[Why time-series cross-validation?] Random folds would mix past and future. Expanding windows (train on January--March, validate on April, and so on) respect time and show how the error varies with the season.
+
+\item[Then why does a random holdout choose the trees?] In every fold the validation month is unseen, so the month slowdown is switched off there: cross-validation tests a different model from the final one. A random 5\% of 2024 covers every month, so early stopping on it sees the model that is actually deployed.
+
+\item[Did you do feature selection?] Yes, with a model-agnostic filter on the standard set (Section~\ref{sec:selection}): mutual information with duration for relevance, shared information for redundancy. It keeps route, rate code, hour and passenger count. The explainable set rebuilt from them is perfectly consistent in its explanations but 12\% less accurate than the raw baseline, because season, weekday and holidays look irrelevant to a pairwise filter although they matter; the 13 domain-driven features remain the main set.
+
+\item[Does feature engineering improve accuracy?] Barely. The standard set is 1.5\% better than the raw baseline and the explainable set 2.1\% worse, both beyond chance by a paired bootstrap over test days. The gain is in the model: 13 meaningful features, 669 trees and 3.9~MB instead of about 4,000 trees and 31--261~MB.
+
+\item[Why not pass the pickup time as a single number?] Trees cannot extrapolate: every test timestamp is beyond the training range, so all test trips fall in the same leaf for time. Parsing hour, weekday and month fixes it.
+
+\item[What is target encoding and how do you avoid leakage?] Replacing a category with a target statistic (route $\to$ its median duration). Leakage is avoided out-of-fold: each training month is encoded with the other months (later ones included, harmless because the test year is separate), the month slowdown over five random folds; every other row with all training rows. A unit test checks that changing a trip's duration never changes its own features.
+
+\item[What are reversal records?] Negative-fare records that exactly mirror a charged trip (same times, zones, opposite fare): the same trip recorded twice. The exact-duplicate check misses them; an inclusion rule removes them.
+
+\item[Missing values: why not impute?] They are MAR and coincide exactly with Flex Fare trips: a different record type, not random gaps. Imputing would invent values; a ``Missing'' category keeps the information.
+
+\item[What kind of shift is there between 2024 and 2025?] Covariate shift: on the same route and month durations are unchanged ($\pm$1.5\%), but the mix moves toward longer outer-borough trips. Seasonality, instead, is recurring concept drift, learned from the whole year.
+
+\item[Why did the PSI not detect the shift?] PSI looks at one variable at a time; each changes little (PSI $<$ 0.03), but together they move the median duration by 5--9\%. Monitoring the error is what reveals it.
+
+\item[SHAP vs.\ permutation importance?] SHAP distributes each prediction among features (how much a feature moves predictions); permutation measures how much the error grows when a feature is destroyed. They can disagree when a feature moves predictions without improving them, as \texttt{month\_slowdown} does on 2025.
+
+\item[Is the log-linear model LIME?] No. LIME is a local surrogate of a black box; the log-linear model is a global glass box that is itself the predictor.
+
+\item[Why does t-closeness fail so often?] Destination depends strongly on the pickup zone, so groups of trips from one zone can never match the citywide distribution. The criterion conflicts with the information the task needs.
+
+\item[Did you make the dataset private?] No. We measured the risk of the published data and evaluated protected versions with their cost. The 68\% figure for the tip attack refers to the data as published today.
+
+\item[Why DP only on the log-linear model?] diffprivlib has no DP gradient boosting; for regression it offers DP linear regression.
+
+\item[Why does DP fail at $\varepsilon = 0.01$?] The noise needed for such a strong guarantee is large compared with the nine coefficients; from $\varepsilon = 0.1$ the 4 million training trips make it negligible.
+
+\item[Why is no total $\varepsilon$ reported?] Each DP model is a separate experiment that traces the privacy--utility curve. Sequential composition would add up their budgets if they were all released on the same people, but a real release would publish one model and spend only its own $\varepsilon$ (e.g.\ 0.1).
+\end{description}
+
+% =========================================================================
+\appendix
+\section{Reproducing the results}
+% =========================================================================
+
+\begin{verbatim}
+make setup          # create .venv and install the package
+make data           # download the 24 monthly files of 2024 and 2025 into data/
+make experiments    # all four scripts -> artifacts/tables, artifacts/figures
+make paper          # latex/build/main.pdf
+make slides         # slides/build/slides.pdf
+make guide          # docs/build/guide.pdf (this document)
+\end{verbatim}
+
+\begin{table}[H]
+  \centering
+  \small
+  \begin{tabular}{@{}l>{\raggedright\arraybackslash}p{8.5cm}@{}}
+    \toprule
+    Script & Outputs (\texttt{artifacts/}) \\
+    \midrule
+    \texttt{run\_data\_understanding.py} & \texttt{tables/understanding\_*.csv}, \texttt{preparation\_filters.csv}, figures \\
+    \texttt{run\_feature\_engineering.py} & \texttt{tables/feature\_engineering*.csv}, \texttt{figures/mae\_by\_month.pdf}; caches models in \texttt{models/} \\
+    \texttt{run\_explainability.py} & \texttt{tables/explainability\_*}, \texttt{figures/shap\_shares.pdf} \\
+    \texttt{run\_privacy.py} & \texttt{tables/privacy\_*.csv} \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\end{document}

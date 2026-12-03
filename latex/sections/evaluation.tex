@@ -1,0 +1,91 @@
+\section{Evaluation}
+\label{sec:evaluation}
+
+\subsection{Feature Engineering}
+\label{sec:evaluation-fe}
+
+The main gain of feature engineering is a model that can be read (Table~\ref{tab:fe}). The explainable set describes every trip with 13 quantities a dispatcher can check, such as the route's usual duration and the slowdown at that hour, and a prediction follows almost directly from them, since their product alone reaches 4.26~min. The model also converges early, at 669 trees, while the raw and standard models reach the 4,000-tree cap. The accuracy cost is small, as the explainable set is 2.1\% worse than the raw baseline while the standard set is 1.5\% better, which meets the business goal and the first data-mining goal. The comparison holds for shared, untuned hyperparameters, and the capped models might still gain from more trees.
+
+\begin{table}[!ht]
+  \centering
+  \caption{Performance of each feature set (MAE in minutes)}
+  \label{tab:fe}
+  \footnotesize
+  \setlength{\tabcolsep}{3pt}
+  \begin{tabular}{@{}lrrrr@{}}
+    \toprule
+    Features & $n$ & Trees & CV 2024 & Test 2025 \\
+    \midrule
+    Training median & 0 & --- & --- & 8.92 \\
+    Raw (baseline) & 9 & 3,992 & $3.83 \pm 0.19$ & 3.83 \\
+    Standard engineered & 28 & 3,996 & $3.85 \pm 0.16$ & \textbf{3.77} \\
+    Explainable engineered & 13 & \textbf{669} & $4.02 \pm 0.21$ & 3.91 \\
+    Standard filtered & 4 & 3,997 & $4.29 \pm 0.21$ & 4.51 \\
+    Explainable filtered & 5 & 81 & $4.27 \pm 0.22$ & 4.30 \\
+    Typical $\times$ slowdowns (no model) & 3 & --- & --- & 4.26 \\
+    Log-linear model & 9 & --- & --- & 4.24 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+The filter keeps only route, rate code, hour and passenger count, as the route makes every zone and borough feature redundant, while month, weekday and holiday each look irrelevant on their own. The five explainable features rebuilt from these are even easier to read, with two of them carrying 80\% of the attribution, but raise the error 12\% above the raw baseline, mostly in December and on holidays. Effects that are small per trip or that act only jointly escape a pairwise filter, so domain knowledge selects better here.
+
+On 2025 the error grows from 3.2 minutes in January to 4.3 in December for the standard model. The seasonal cycle is a recurring drift, learned through the month slowdown. The change between years is a covariate shift, since the same route in the same month takes as long as in 2024, while outer-borough trips become more frequent and push the model onto less familiar routes. The Population Stability Index of routes and distance stays below its alarm threshold, yet the median duration moves by 5--9\%.
+
+\subsection{Explainability}
+
+In the explainable set the route's typical duration carries 60\% of the attribution (Fig.~\ref{fig:shap}), and with the two slowdowns three features cover 80\%, against nine in the standard set, which splits credit among redundant encodings. Both sets are about equally stable across seeds ($\rho$ 0.98 and 0.96), meeting the second data-mining goal. The explainable set agrees less with permutation importance ($\rho$ 0.86 against 0.98), as the month slowdown ranks third by SHAP but sixth by permutation, shifting every prediction by less than a minute, within the typical error. On feature groups agreement reaches $\rho = 1$ for the standard set, so its disagreement came from redundancy, and 0.9 for the explainable one.
+
+\begin{figure}[!t]
+  \centering
+  \includegraphics[width=\columnwidth]{shap_shares_column}
+  \caption{Share of SHAP attribution, top five features of each set.}
+  \label{fig:shap}
+\end{figure}
+
+For a January trip from JFK to Manhattan, predicted at 49.6 and lasting 54.0 minutes, the route's usual 49 minutes add 35.6 minutes to the average prediction and January removes 6.5. The model is weakest where the usual duration rests on little evidence, with an error of 8.2 minutes on rarely seen routes against 3.6 on frequent ones.
+
+\subsection{Privacy}
+\label{sec:evaluation-privacy}
+
+The two attributes the filter ranks first, route and time of day, are exactly what the tip attack uses. In the published data 19.3\% of trips are unique on pickup minute and zone, and 91.1\% of card trips with the dropoff zone. At hourly detail the destination still fails t-closeness for most trips, and 6.9\% of card trips are in groups that all tipped alike, so l-diversity fails.
+
+In the published format the destination attack guesses 23\% of destinations, against 8.5\% from the pickup zone alone, and the tip attack singles out 68\% of trips and learns 79\% of tip bands (Table~\ref{tab:linkage}). Joining two releases links a third of trips, almost none after rounding.
+
+\begin{table}[!ht]
+  \centering
+  \caption{Sighting attack on one published week (\%)}
+  \label{tab:linkage}
+  \footnotesize
+  \begin{tabular}{@{}lrr@{}}
+    \toprule
+    Release & Unique & Sensitive value revealed \\
+    \midrule
+    \multicolumn{3}{@{}l}{\emph{Destination attack (pickup time and zone known; best guess)}} \\
+    Published (seconds, zone) & 3.5 & 23.0 \\
+    \midrule
+    \multicolumn{3}{@{}l}{\emph{Tip attack (pickup time and both zones known)}} \\
+    Published (seconds, zone) & \textbf{68.0} & \textbf{78.9} \\
+    Hour, zone & 15.7 & 23.7 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+k-anonymity is expensive (Table~\ref{tab:utility}), as at hourly detail it keeps half of the training trips and raises the error by 22\%, while boroughs keep every trip but raise it by 65\%. It also changes the explanation, as suppression removes rare routes and doubles the weight of route familiarity, and with boroughs the route's typical duration falls from 60\% to 4\% of the attribution while the borough pair and the rate code take over. Differential privacy on the glass box, a demonstration, costs 3\% at $\varepsilon = 0.1$ and nothing above, as expected with 3.8 million training trips; at $\varepsilon = 0.01$ the nine-coefficient model becomes useless while the two-coefficient filtered one loses nothing.
+
+\begin{table}[!ht]
+  \centering
+  \caption{Utility of k-anonymous training data (test MAE, minutes)}
+  \label{tab:utility}
+  \footnotesize
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+    Training data & Kept (\%) & Airport kept (\%) & MAE \\
+    \midrule
+    Raw & 100.0 & 100.0 & 3.91 \\
+    Hour, zone, $k=5$ & 48.8 & 37.2 & 4.78 \\
+    3 hours, zone, $k=5$ & 73.8 & 67.5 & 4.54 \\
+    3 hours, borough, $k=5$ & 99.9 & 99.7 & 6.45 \\
+    \bottomrule
+  \end{tabular}
+\end{table}

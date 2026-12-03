@@ -1,0 +1,7 @@
+attribute,cardinality,mode,mode_share_pct,top3,missing_pct
+VendorID,4,2,76.4224,2: 76.4%; 1: 23.6%; 6: 0.0%,0
+RatecodeID,7,1.0,84.1538,1.0: 84.2%; nan: 10.0%; 2.0: 3.4%,9.95195
+store_and_fwd_flag,2,N,89.6237,N: 89.6%; None: 10.0%; Y: 0.4%,9.95195
+PULocationID,260,132,4.83698,132: 4.8%; 161: 4.7%; 237: 4.6%,0
+DOLocationID,261,236,4.35665,236: 4.4%; 237: 4.2%; 161: 3.7%,0
+payment_type,5,1,73.9838,1: 74.0%; 2: 13.4%; 0: 10.0%,0

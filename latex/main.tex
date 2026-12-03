@@ -1,0 +1,49 @@
+% Explainable and Privacy-Aware Taxi Trip Duration Prediction
+% IEEE Computer Society conference format (IEEEtran.cls, bare_conf_compsoc template).
+% Build: make paper  (output: latex/build/main.pdf). Limit: 4 pages including references.
+
+\documentclass[conference,compsoc]{IEEEtran}
+
+\ifCLASSOPTIONcompsoc
+  \usepackage[nocompress]{cite}
+\else
+  \usepackage{cite}
+\fi
+
+\usepackage{amsmath}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{float}
+\usepackage{url}
+
+\graphicspath{{../artifacts/figures/}}
+
+\begin{document}
+
+\title{Explainable and Privacy-Aware\\Taxi Trip Duration Prediction}
+
+\author{\IEEEauthorblockN{Luca Bonaldo}
+\IEEEauthorblockA{Department of Computer Science and Engineering (DISI)\\
+University of Bologna, Italy\\
+Email: luca.bonaldo2@studio.unibo.it}}
+
+\maketitle
+
+\begin{abstract}
+\input{sections/abstract}
+\end{abstract}
+
+\IEEEpeerreviewmaketitle
+
+% Sections follow the CRISP-DM phases.
+\input{sections/introduction}   % 1. Business understanding
+\input{sections/understanding}  % 2. Data understanding
+\input{sections/preparation}    % 3. Data preparation
+\input{sections/modeling}       % 4. Modeling
+\input{sections/evaluation}     % 5. Evaluation
+\input{sections/conclusion}     % 6. Deployment, discussion, conclusion
+
+\input{sections/references}
+
+\end{document}

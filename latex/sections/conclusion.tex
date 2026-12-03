@@ -1,0 +1,6 @@
+\section{Deployment and Conclusion}
+\label{sec:conclusion}
+
+The explainable model is light, as a prediction needs only the route and time tables and 669 small trees. As traffic is seasonal and the mix of trips drifts, it should be retrained monthly on the last twelve months. Its error should be monitored by month and on rarely seen routes, with an alert when it exceeds the same month of the previous year by 10\%, as the Population Stability Index missed the 2025 shift. Rounding fare and distance in the published data would stop the release join.
+
+Feature engineering, explainability and privacy depend on the same information. Thirteen route, time and season statistics make the model readable at a cost of 2\% in accuracy. The route and the hour, which carry most of the explanation and which a feature filter ranks first, are also what the tip attack uses to single out passengers, so protecting them lowers accuracy and changes what the explanation says.

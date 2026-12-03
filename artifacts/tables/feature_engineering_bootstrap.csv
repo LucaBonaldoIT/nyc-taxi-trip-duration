@@ -1,0 +1,11 @@
+features,reference,MAE_difference,ci_low,ci_high
+Training median (no features),Raw + parsed calendar,5.0952,5.01553,5.17058
+Raw (timestamp as a number),Raw + parsed calendar,0.981823,0.939905,1.02525
+Standard engineered,Raw + parsed calendar,-0.0568954,-0.0753723,-0.0411918
+Standard filtered,Raw + parsed calendar,0.68618,0.655421,0.71863
+Explainable engineered,Raw + parsed calendar,0.0802252,0.0628378,0.0961122
+Explainable filtered,Raw + parsed calendar,0.474126,0.443924,0.505493
+Formula: typical x slowdowns (no model),Raw + parsed calendar,0.437118,0.42041,0.453179
+Log-linear model (9 coefficients),Raw + parsed calendar,0.416842,0.401244,0.432146
+"Formula: typical x slowdowns (no model), filtered",Raw + parsed calendar,0.659324,0.625576,0.694686
+"Log-linear model (2 coefficients), filtered",Raw + parsed calendar,0.661179,0.629234,0.695157

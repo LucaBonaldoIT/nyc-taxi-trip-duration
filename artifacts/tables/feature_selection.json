@@ -1,0 +1,15 @@
+{
+  "standard_kept": [
+    "route",
+    "RatecodeID",
+    "pickup_hour",
+    "passenger_count"
+  ],
+  "explainable": [
+    "route_typical_min",
+    "route_familiarity_log",
+    "hour_slowdown",
+    "rate_code",
+    "passenger_count"
+  ]
+}

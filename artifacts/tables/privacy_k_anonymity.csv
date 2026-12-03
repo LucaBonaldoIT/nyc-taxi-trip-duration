@@ -1,0 +1,6 @@
+release,k,train_retained_pct,airport_train_retained_pct,MAE,RMSE,R2,features_for_80pct_of_SHAP,top_feature,top_feature_share
+Raw,1,100,100,3.90535,6.1063,0.792101,3,route_typical_min,0.595433
+"Hour, zone, k=5",5,48.769,37.1422,4.77625,7.83972,0.657314,4,route_typical_min,0.530761
+"3 hours, zone, k=5",5,73.8062,67.4332,4.54122,7.45526,0.6901,3,route_typical_min,0.565432
+"6 hours, zone, k=10",10,70.1128,61.4971,4.84808,7.90579,0.651513,4,route_typical_min,0.57005
+"3 hours, borough, k=5",5,99.8987,99.7169,6.45631,9.04361,0.543985,3,borough_pair,0.489449

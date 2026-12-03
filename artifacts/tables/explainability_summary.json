@@ -1,0 +1,237 @@
+{
+  "quality": {
+    "Standard engineered": {
+      "features_for_80pct_of_SHAP": 9,
+      "top3_SHAP_share": 0.5227775656474759,
+      "spearman_SHAP_vs_permutation": 0.9748221127531472,
+      "top3_overlap_SHAP_vs_permutation": 1.0,
+      "spearman_across_seeds": 0.9749315818281333,
+      "top3_overlap_across_seeds": 1.0,
+      "seeds": 5,
+      "top5_SHAP": [
+        "same_borough",
+        "route",
+        "DOLocationID",
+        "hour_cos",
+        "PULocationID"
+      ],
+      "top5_permutation": [
+        "same_borough",
+        "route",
+        "DOLocationID",
+        "PULocationID",
+        "hour_cos"
+      ],
+      "spearman_SHAP_vs_permutation_grouped": 0.9999999999999999,
+      "top_group_agrees": true
+    },
+    "Explainable engineered": {
+      "features_for_80pct_of_SHAP": 3,
+      "top3_SHAP_share": 0.8195837095943603,
+      "spearman_SHAP_vs_permutation": 0.8626373626373626,
+      "top3_overlap_SHAP_vs_permutation": 0.6666666666666666,
+      "spearman_across_seeds": 0.9604395604395604,
+      "top3_overlap_across_seeds": 0.8666666666666666,
+      "seeds": 5,
+      "top5_SHAP": [
+        "route_typical_min",
+        "hour_week_slowdown",
+        "month_slowdown",
+        "rate_code",
+        "route_familiarity_log"
+      ],
+      "top5_permutation": [
+        "route_typical_min",
+        "hour_week_slowdown",
+        "route_familiarity_log",
+        "borough_pair",
+        "rate_code"
+      ],
+      "spearman_SHAP_vs_permutation_grouped": 0.8999999999999998,
+      "top_group_agrees": true
+    },
+    "Explainable filtered": {
+      "features_for_80pct_of_SHAP": 2,
+      "top3_SHAP_share": 0.9612311093712519,
+      "spearman_SHAP_vs_permutation": 0.9999999999999999,
+      "top3_overlap_SHAP_vs_permutation": 1.0,
+      "spearman_across_seeds": 0.9999999999999998,
+      "top3_overlap_across_seeds": 1.0,
+      "seeds": 5,
+      "top5_SHAP": [
+        "route_typical_min",
+        "hour_slowdown",
+        "rate_code",
+        "route_familiarity_log",
+        "passenger_count"
+      ],
+      "top5_permutation": [
+        "route_typical_min",
+        "hour_slowdown",
+        "rate_code",
+        "route_familiarity_log",
+        "passenger_count"
+      ],
+      "spearman_SHAP_vs_permutation_grouped": 1.0,
+      "top_group_agrees": true
+    }
+  },
+  "local_cases": {
+    "JFK to Manhattan, weekday": {
+      "pickup": "2025-01-14 16:20:29",
+      "route": "132>238",
+      "actual_min": 53.983333333333334,
+      "base_value_min": 16.07755087439548,
+      "prediction_min": 49.62810976657745,
+      "top_contributions_min": {
+        "route_typical_min": 35.562,
+        "month_slowdown": -6.46,
+        "hour_week_slowdown": 3.03,
+        "rush_hour": 0.713,
+        "rate_code": -0.706
+      },
+      "feature_values": {
+        "route_typical_min": 48.84719749423013,
+        "route_familiarity_log": 7.607381425639791,
+        "hour_week_slowdown": 1.17366628830874,
+        "month_slowdown": 0.9338521400778211,
+        "borough_pair": "Queens>Manhattan",
+        "airport_trip": 1.0,
+        "same_zone": 0.0,
+        "rate_code": "2",
+        "passenger_count": 1.0,
+        "rush_hour": 1.0,
+        "night": 0.0,
+        "weekend": 0.0,
+        "holiday": 0.0
+      }
+    },
+    "Manhattan, rush hour": {
+      "pickup": "2025-05-06 08:31:42",
+      "route": "162>246",
+      "actual_min": 12.116666666666667,
+      "base_value_min": 16.07755087439548,
+      "prediction_min": 19.338333697373656,
+      "top_contributions_min": {
+        "route_typical_min": 2.422,
+        "hour_week_slowdown": 1.06,
+        "month_slowdown": 0.5,
+        "route_familiarity_log": -0.396,
+        "rate_code": -0.32
+      },
+      "feature_values": {
+        "route_typical_min": 18.11980731300258,
+        "route_familiarity_log": 7.690743163541872,
+        "hour_week_slowdown": 1.0634920634920635,
+        "month_slowdown": 1.0233009708737864,
+        "borough_pair": "Manhattan>Manhattan",
+        "airport_trip": 0.0,
+        "same_zone": 0.0,
+        "rate_code": "1",
+        "passenger_count": 1.0,
+        "rush_hour": 1.0,
+        "night": 0.0,
+        "weekend": 0.0,
+        "holiday": 0.0
+      }
+    },
+    "Late-night same-zone trip": {
+      "pickup": "2025-01-18 23:34:13",
+      "route": "237>237",
+      "actual_min": 4.3,
+      "base_value_min": 16.07755087439548,
+      "prediction_min": 3.907147192915545,
+      "top_contributions_min": {
+        "route_typical_min": -8.805,
+        "route_familiarity_log": -0.721,
+        "month_slowdown": -0.709,
+        "same_zone": -0.558,
+        "hour_week_slowdown": -0.493
+      },
+      "feature_values": {
+        "route_typical_min": 5.070416012710961,
+        "route_familiarity_log": 9.752315764734389,
+        "hour_week_slowdown": 0.9854105077176702,
+        "month_slowdown": 0.9338521400778211,
+        "borough_pair": "Manhattan>Manhattan",
+        "airport_trip": 0.0,
+        "same_zone": 1.0,
+        "rate_code": "1",
+        "passenger_count": 1.0,
+        "rush_hour": 0.0,
+        "night": 1.0,
+        "weekend": 1.0,
+        "holiday": 0.0
+      }
+    },
+    "Manhattan, public holiday": {
+      "pickup": "2025-12-25 13:20:39",
+      "route": "43>246",
+      "actual_min": 10.483333333333333,
+      "base_value_min": 16.07755087439548,
+      "prediction_min": 15.150576588983476,
+      "top_contributions_min": {
+        "holiday": -5.602,
+        "route_typical_min": 3.269,
+        "hour_week_slowdown": 1.787,
+        "rate_code": -0.282,
+        "borough_pair": 0.122
+      },
+      "feature_values": {
+        "route_typical_min": 18.501732101616632,
+        "route_familiarity_log": 6.75343791859778,
+        "hour_week_slowdown": 1.1943462897526502,
+        "month_slowdown": 1.0708180708180708,
+        "borough_pair": "Manhattan>Manhattan",
+        "airport_trip": 0.0,
+        "same_zone": 0.0,
+        "rate_code": "1",
+        "passenger_count": 1.0,
+        "rush_hour": 0.0,
+        "night": 0.0,
+        "weekend": 0.0,
+        "holiday": 1.0
+      }
+    },
+    "Largest test error": {
+      "pickup": "2025-05-28 07:25:29",
+      "route": "158>158",
+      "actual_min": 118.9,
+      "base_value_min": 16.07755087439548,
+      "prediction_min": 4.163646176607935,
+      "top_contributions_min": {
+        "route_typical_min": -10.081,
+        "hour_week_slowdown": -1.154,
+        "same_zone": -0.875,
+        "borough_pair": -0.384,
+        "passenger_count": 0.383
+      },
+      "feature_values": {
+        "route_typical_min": 4.34625322997416,
+        "route_familiarity_log": 6.455198563340122,
+        "hour_week_slowdown": 0.8849289168719774,
+        "month_slowdown": 1.0233009708737864,
+        "borough_pair": "Manhattan>Manhattan",
+        "airport_trip": 0.0,
+        "same_zone": 1.0,
+        "rate_code": "1",
+        "passenger_count": 3.0,
+        "rush_hour": 1.0,
+        "night": 0.0,
+        "weekend": 0.0,
+        "holiday": 0.0
+      }
+    }
+  },
+  "log_linear_coefficients": {
+    "route_typical_min": 1.0568,
+    "hour_week_slowdown": 1.0049,
+    "month_slowdown": 1.2855,
+    "airport_trip": -0.0412,
+    "same_zone": 0.016,
+    "rush_hour": -0.0041,
+    "night": -0.0098,
+    "weekend": -0.0069,
+    "holiday": -0.1259
+  }
+}

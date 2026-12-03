@@ -1,0 +1,402 @@
+% 10-minute talk, 12 slides (~50 s per slide).
+% Build: make slides  (output: slides/build/slides.pdf)
+
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usetheme{default}
+\usecolortheme{default}
+\usefonttheme{professionalfonts}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+\setbeamertemplate{itemize items}[circle]
+\setbeamercolor{frametitle}{fg=black}
+\setbeamerfont{frametitle}{series=\bfseries}
+\setbeamercolor{structure}{fg=black!70}
+
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{graphicx}
+\usepackage{tikz}
+\definecolor{trainblue}{HTML}{2A78D6}
+\definecolor{validorange}{HTML}{EB6834}
+\definecolor{testaqua}{HTML}{1BAF7A}
+\usetikzlibrary{positioning}
+% A big number with a short explanation, for stat tiles.
+\newcommand{\bignumber}[2]{{\Huge\bfseries #1}\\[0.1em]{\footnotesize #2}\\[0.8em]}
+\tikzset{setbox/.style={draw=black!25, rounded corners=2pt, align=left, inner sep=5pt, text width=3.7cm, font=\scriptsize, minimum height=2.3cm}}
+\graphicspath{{../artifacts/figures/}}
+
+\newcommand{\highlight}[1]{\textbf{#1}}
+
+\title{Explainable and Privacy-Aware\\Taxi Trip Duration Prediction}
+\author{Luca Bonaldo}
+\institute{Data-Centric AI --- University of Bologna}
+\date{}
+
+\begin{document}
+
+% 1 -------------------------------------------------------------------------
+\begin{frame}
+  \titlepage
+\end{frame}
+
+% 2 --- ~50 s: business understanding.
+\begin{frame}{Problem and business understanding}
+  \begin{itemize}
+    \item Predict \highlight{trip duration at pickup} (ETA) for NYC yellow taxis
+    \item Stakeholders: passengers, dispatchers, the city that publishes the data
+    \item Only information known at pickup; destination assumed known
+    \item Metric: \highlight{MAE} --- symmetric cost, robust to the long tail
+    \item Three aspects that influence each other:
+      \begin{itemize}
+        \item feature engineering $\rightarrow$ what the model sees
+        \item explainability $\rightarrow$ can a dispatcher read it?
+        \item privacy $\rightarrow$ the same details make trips linkable
+      \end{itemize}
+  \end{itemize}
+\end{frame}
+
+% 3 --- ~50 s: data understanding on the whole year.
+\begin{frame}{Data understanding}
+  \begin{columns}[T]
+    \begin{column}{0.6\textwidth}
+      \includegraphics[width=0.49\linewidth]{duration_distribution}\hfill
+      \includegraphics[width=0.49\linewidth]{monthly_duration}\\[0.4em]
+      \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{hour_weekday_heatmap}
+    \end{column}
+    \begin{column}{0.38\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \item NYC TLC, all of 2024: \highlight{41.2\,M trips}, 19 attributes
+        \item Duration right-skewed: mean 16.9 vs.\ median 13.1\,min $\Rightarrow$ L1 loss
+        \item 49,990 routes; 23,342 seen at most 10 times $\Rightarrow$ target encoding
+        \item \highlight{Seasonal cycle}: median 11.7\,min in January, $\sim$14 in autumn
+        \item Hour alone says little; weekdays and weekends differ $\Rightarrow$ hour-of-week slowdown
+        \item 5 a.m.\ peak: 26\% airport trips (36.5 vs.\ 12.0\,min) $\Rightarrow$ airport flag
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 4 --- ~50 s: data quality and preparation.
+\begin{frame}{Data quality and preparation}
+  \begin{columns}[T]
+    \begin{column}{0.54\textwidth}
+      \footnotesize
+      \renewcommand{\arraystretch}{0.85}
+      \begin{tabular}{@{}llr@{}}
+        \toprule
+        Dimension & Issue & Trips \\
+        \midrule
+        Completeness & 5 attributes missing & 4,091,232 \\
+        Consistency & dropoff $\leq$ pickup & 13,510 \\
+        Uniqueness & reversal record & 531,815 \\
+        Timeliness & pickup outside the month & 420 \\
+        Validity & zero distance & 776,305 \\
+        Validity & negative fare & 731,024 \\
+        Plausibility & over 120 minutes & 41,855 \\
+        \bottomrule
+      \end{tabular}
+      \\[0.6em]
+      \includegraphics[width=\linewidth]{route_long_tail}
+    \end{column}
+    \begin{column}{0.44\textwidth}
+      \footnotesize
+      \begin{itemize}
+        \item Missing values are exactly the Flex Fare trips $\Rightarrow$ \highlight{MAR}, kept as a category
+        \item Reversals: the same trip recorded twice with opposite fare
+        \item Fixed inclusion rules $\Rightarrow$ 39.7\,M trips (96.5\%)
+        \item Distance and fare only \highlight{filter} trips, never inputs
+        \item Route $\rightarrow$ its typical duration (\highlight{target encoding}), each month from the other months
+        \item Rare routes pulled toward their borough-pair median, weight $n/(n+10)$
+      \end{itemize}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+% 5 --- ~50 s: sampling and validation.
+\begin{frame}{Sampling and validation}
+  \small
+  \begin{itemize}
+    \item Target population: \highlight{future trips}; one month would be a \highlight{coverage bias in time}
+    \item \highlight{10\% stratified by month}: 4.0\,M trips (2024), 4.6\,M (2025)
+      \begin{itemize}
+        \item misses 17,951 rare routes, only 0.2\% of trips $\Rightarrow$ borough-pair fallback
+        \item privacy measured on \highlight{complete} data: uniqueness depends on size
+      \end{itemize}
+  \end{itemize}
+  \vspace{0.6em}
+  \centering
+  \begin{tikzpicture}[x=0.5cm, y=0.42cm, font=\scriptsize]
+    % One row per fit: (label, last training month, validation month); 0 = no validation.
+    \foreach \label/\train/\valid [count=\row] in
+        {Fold 1/3/4, Fold 2/5/6, Fold 3/7/8, Fold 4/9/10, Final/12/0} {
+      \node[anchor=east] at (-0.2, -\row) {\label};
+      \foreach \m in {1,...,\train}
+        \fill[trainblue] (\m-1+0.05, -\row-0.35) rectangle (\m-0.05, -\row+0.35);
+      \ifnum\valid>0
+        \fill[validorange] (\valid-1+0.05, -\row-0.35) rectangle (\valid-0.05, -\row+0.35);
+      \fi
+    }
+    % The final model is tested on all twelve months of 2025.
+    \foreach \m in {13,...,24}
+      \fill[testaqua] (\m-1+0.05, -5.35) rectangle (\m-0.05, -4.65);
+    % Year labels and separator.
+    \node at (6, 0) {2024};
+    \node at (18, 0) {2025};
+    \draw[black!40] (12, 0.3) -- (12, -5.6);
+    % Legend.
+    \fill[trainblue] (2, -6.6) rectangle (2.7, -6.2); \node[anchor=west] at (2.8, -6.4) {training};
+    \fill[validorange] (7, -6.6) rectangle (7.7, -6.2); \node[anchor=west] at (7.8, -6.4) {validation (reported only)};
+    \fill[testaqua] (15, -6.6) rectangle (15.7, -6.2); \node[anchor=west] at (15.8, -6.4) {test};
+  \end{tikzpicture}
+\end{frame}
+
+% 6 --- ~60 s: from the starting attributes to the three feature sets.
+\begin{frame}{Feature engineering: three views of the same trip}
+  \centering
+  \begin{tikzpicture}
+    \node[draw=black!25, fill=black!4, rounded corners=2pt, font=\footnotesize, inner sep=5pt, text width=12.1cm, align=center] (attrs) at (0, 0)
+      {\textbf{7 attributes known at pickup:} time, pickup zone, dropoff zone, vendor, rate code, passengers, s\&f flag};
+    \node[setbox, anchor=north] (raw) at (-4.2, -0.9)
+      {\textbf{\small Raw} \hfill \textbf{9}\\[0.3em]
+       attributes as they are\\+ hour, weekday, month\\[0.3em]
+       \textcolor{black!55}{the baseline}};
+    \node[setbox, anchor=north] (std) at (0, -0.9)
+      {\textbf{\small Standard} \hfill \textbf{28}\\[0.3em]
+       + calendar flags, sin/cos of time, part of day, boroughs, zone names, airport flags, route ID\\[0.3em]
+       \textcolor{black!55}{many encodings of the same facts}};
+    \node[setbox, anchor=north, draw=validorange, line width=0.8pt] (expl) at (4.2, -0.9)
+      {\textbf{\small Explainable} \hfill \textbf{13}\\[0.3em]
+       route's \textbf{typical duration}, hour-of-week \textbf{slowdown}, \textbf{month} slowdown, familiarity, borough pair, 8 plain flags\\[0.3em]
+       \textcolor{black!55}{one feature per fact}};
+    \foreach \n in {raw, std, expl} \draw[->, black!40] (attrs.south -| \n.north) -- (\n.north);
+  \end{tikzpicture}
+
+  \vspace{0.9em}
+  \begin{tikzpicture}
+    \node[fill=validorange!10, rounded corners=2pt, inner sep=7pt, align=center] {
+      \small duration $\approx$ \textbf{typical(route)} $\times$ \textbf{slowdown(hour of week)} $\times$ \textbf{slowdown(month)}\\[0.4em]
+      \footnotesize JFK $\rightarrow$ Upper West Side, Tuesday 16:20, January:\quad
+      48.8 $\times$ 1.17 $\times$ 0.93 $\approx$ \textbf{53\,min}\quad(actual 54.0)
+    };
+  \end{tikzpicture}
+
+  \vspace{0.5em}
+  \footnotesize Same model for every set: LightGBM, L1 loss; route and time statistics from 2024 training trips
+\end{frame}
+
+% 7 --- ~50 s: results as a bar chart of test MAE.
+\begin{frame}{Feature engineering: results on 2025}
+  \centering
+  \begin{tikzpicture}[x=1cm, y=0.6cm, font=\footnotesize]
+    % Bars of test MAE (minutes), scaled 1.2 cm per minute; the explainable set is highlighted.
+    \foreach \name/\mae/\col [count=\i] in
+        {Standard (28 features)/3.77/trainblue, Raw baseline (9)/3.83/trainblue,
+         Explainable (13)/3.91/validorange, Log-linear glass box (9)/4.24/trainblue!45,
+         {Typical $\times$ slowdowns, no model (3)}/4.26/trainblue!45} {
+      \fill[\col] (0, -\i-0.32) rectangle (\mae*1.2, -\i+0.32);
+      \node[anchor=east] at (-0.1, -\i) {\name};
+      \node[anchor=west] at (\mae*1.2+0.05, -\i) {\mae};
+    }
+    \draw[black!40] (0, -0.4) -- (0, -5.6);
+    \node[anchor=west, black!55] at (0, -6.2) {test MAE, minutes};
+  \end{tikzpicture}
+
+  \vspace{0.8em}
+  \small
+  \begin{itemize}
+    \item Engineering buys little accuracy: standard $-1.5\%$, explainable $+2.1\%$ against the raw baseline (both beyond chance)
+    \item Explainable converges at \highlight{669 trees}; raw and standard hit the 4,000-tree cap (same untuned hyperparameters)
+    \item A model-agnostic \highlight{filter} (mutual information) keeps route, rate code, hour, passengers: 5 explainable features, perfectly consistent explanations, but $+12\%$ MAE, as it misses season and holidays
+  \end{itemize}
+\end{frame}
+
+% 8 --- ~60 s: seasonality and dataset shift.
+\begin{frame}{Seasonality and dataset shift}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \centering
+      \footnotesize\textbf{Test error follows the season}\\[0.3em]
+      \includegraphics[width=\linewidth,height=0.42\textheight,keepaspectratio]{mae_by_month}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \centering
+      \footnotesize\textbf{Year-on-year change in median duration}\\[0.6em]
+      \begin{tikzpicture}[x=0.45cm, y=0.22cm, font=\scriptsize]
+        % Grid lines and axis labels.
+        \foreach \v in {-2,0,2,4,6,8,10} {
+          \draw[black!12] (0.6, \v) -- (12.4, \v);
+          \node[anchor=east, black!60] at (0.5, \v) {\v\%};
+        }
+        \draw[black!50] (0.6, 0) -- (12.4, 0);
+        \foreach \m/\l in {1/J,2/F,3/M,4/A,5/M,6/J,7/J,8/A,9/S,10/O,11/N,12/D}
+          \node[black!60] at (\m, -3.4) {\l};
+        % Median duration of all trips, same month a year earlier.
+        \draw[validorange, line width=1.2pt] (1,0.43) -- (2,1.52) -- (3,0.00) -- (4,1.55) -- (5,4.82) -- (6,6.12) -- (7,6.83) -- (8,6.44) -- (9,5.35) -- (10,5.97) -- (11,8.63) -- (12,6.32);
+        % Median duration on the same route, same month a year earlier.
+        \draw[trainblue, line width=1.2pt] (1,-0.36) -- (2,-0.23) -- (3,-1.55) -- (4,-0.04) -- (5,0.24) -- (6,-0.88) -- (7,1.13) -- (8,-1.53) -- (9,-0.07) -- (10,0.72) -- (11,1.11) -- (12,-0.14);
+        % Direct labels in the empty top-left corner.
+        \draw[validorange, line width=1.2pt] (1, 9.5) -- (1.8, 9.5) node[right] {all trips};
+        \draw[trainblue, line width=1.2pt] (1, 7.5) -- (1.8, 7.5) node[right] {same route};
+      \end{tikzpicture}\\[0.2em]
+      {\scriptsize\color{black!60} 2025 vs.\ same month of 2024}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.6em}
+  \small
+  \begin{itemize}
+    \item Seasonality = \highlight{recurring concept drift}, learned from a whole year
+    \item 2024 $\rightarrow$ 2025 = \highlight{covariate shift}: outer-borough trips 16--19\% $\rightarrow$ 20--24\%
+    \item PSI $<$ 0.03 on routes and distance: the univariate alarm stays silent
+  \end{itemize}
+\end{frame}
+
+% 9 --- ~60 s: explanations, global and local.
+\begin{frame}{Explainability}
+  \centering
+  \includegraphics[width=0.84\linewidth]{shap_shares}\par
+  {\scriptsize\color{black!60} Global: share of SHAP attribution. Explainable set: 3 features cover 80\% (standard: 9)\par}
+
+  \vspace{0.7em}
+  \begin{tikzpicture}[x=0.09cm, y=0.33cm, every node/.style={font=\scriptsize}]
+    % Waterfall: each bar starts where the previous one ended (minutes).
+    \foreach \name/\from/\to/\col [count=\i] in
+        {average prediction/0/16.1/black!30, route usually 49 min/16.1/51.7/validorange,
+         hour slowdown 1.17$\times$/51.7/54.7/validorange, {rush hour, rate code, other}/54.7/56.1/validorange,
+         January slowdown 0.93$\times$/56.1/49.6/trainblue, prediction/0/49.6/black!65} {
+      \fill[\col] (\from, -\i-0.36) rectangle (\to, -\i+0.36);
+      \node[anchor=east] at (-1, -\i) {\name};
+    }
+    \node[anchor=west] at (49.6, -6) {49.6};
+    \draw[black, dashed] (54.0, -0.5) -- (54.0, -6.5);
+    \node[anchor=west] at (55, -1) {actual 54.0};
+    \draw[black!40] (0, -0.5) -- (0, -6.5);
+  \end{tikzpicture}\par
+  {\scriptsize\color{black!60} Local: one trip, JFK $\rightarrow$ Upper West Side, January, 16:20; contributions in minutes\par}
+\end{frame}
+
+% 10 --- ~60 s: the two linkage attacks, as schematic figures with illustrative records.
+\begin{frame}{Privacy: risk of the published data}
+  \begin{columns}[T]
+    % ---------------------------------------------------------------- sighting attack
+    \begin{column}{0.46\textwidth}
+      \centering
+      \footnotesize\textbf{Sighting attack}\\[0.2em]
+      \begin{tikzpicture}[every node/.style={font=\scriptsize}]
+        \node[draw=trainblue, fill=trainblue!8, rounded corners=2pt, align=center, inner sep=4pt] (seen) at (0, 0)
+          {\textbf{What the attacker saw}\\ boarding at 15:42 ($\pm$2 min) in zone 161\\ \textcolor{validorange}{and leaving in zone 236}};
+        \node[draw=black!25, rounded corners=2pt, inner sep=3pt, below=0.3cm of seen] (pub) {
+          \setlength{\tabcolsep}{3.5pt}\begin{tabular}{@{}llll@{}}
+            \multicolumn{4}{@{}l}{\textbf{Published trip records}} \\
+            pickup time & pickup & dropoff & tip \\ \hline
+            \textbf{15:41:08} & \textbf{161} & \textcolor{validorange}{\textbf{236}} & \textcolor{validorange}{\textbf{18\%}} \\
+            \textbf{15:43:30} & \textbf{161} & 230 & 0\% \\
+            \textbf{15:43:55} & \textbf{161} & 162 & 25\% \\
+            \textcolor{black!40}{15:50:12} & \textcolor{black!40}{161} & \textcolor{black!40}{236} & \textcolor{black!40}{10\%} \\
+          \end{tabular}};
+        \draw[->, black!50] (seen) -- (pub);
+        \node[align=left, below=0.2cm of pub, text width=6.1cm] {
+          \textbf{Destination attack} (bold): several trips match; their most common destination is right for
+          \textbf{23\%} of victims, against 8.5\% guessing the zone's usual destination\\[0.3em]
+          \textbf{\textcolor{validorange}{Tip attack}} (orange): a single trip matches for \textbf{68\%} of victims,
+          and their tip band is revealed for \textbf{79\%}};
+      \end{tikzpicture}
+    \end{column}
+    % ---------------------------------------------------------------- release join
+    \begin{column}{0.53\textwidth}
+      \centering
+      \footnotesize\textbf{Joining two releases}\\[0.2em]
+      \begin{tikzpicture}[every node/.style={font=\scriptsize}]
+        \node[draw=black!25, rounded corners=2pt, inner sep=3pt] (r1) at (0, 0) {
+          \setlength{\tabcolsep}{3.5pt}\begin{tabular}{@{}lll@{}}
+            \multicolumn{3}{@{}l}{\textbf{Release 1: detailed time}} \\
+            hour & boroughs & \textbf{fare, miles, tip} \\ \hline
+            \textcolor{validorange}{Mon 15h} & Mn$\rightarrow$Mn & \textcolor{validorange}{\$14.20, 2.31, \$3.00} \\
+            Mon 15h & Mn$\rightarrow$Mn & \$9.30, 1.12, \$0 \\
+          \end{tabular}};
+        \node[draw=black!25, rounded corners=2pt, inner sep=3pt, below=0.35cm of r1] (r2) {
+          \setlength{\tabcolsep}{3.5pt}\begin{tabular}{@{}lll@{}}
+            \multicolumn{3}{@{}l}{\textbf{Release 2: detailed place}} \\
+            week & zones & \textbf{fare, miles, tip} \\ \hline
+            Oct 6--12 & \textcolor{validorange}{161$\rightarrow$236} & \textcolor{validorange}{\$14.20, 2.31, \$3.00} \\
+            Oct 6--12 & 161$\rightarrow$230 & \$11.40, 1.85, \$2.00 \\
+          \end{tabular}};
+        \draw[validorange, line width=0.8pt, <->] (r1.east) to[bend left=40] node[right, align=left] {same\\values} (r2.east);
+        \node[align=left, below=0.2cm of r2, text width=6.1cm] {
+          Each release alone is almost 5-anonymous. Fare, distance and tip were not treated as identifiers,
+          yet the same values identify the same trip in both: \textbf{18\%} of trips are linked on fare and distance,
+          \textbf{33\%} adding the tip, recovering \textbf{hour and zones together}.
+          Rounding fare to \$5 and distance to 1 mile: \textbf{0.06\%}};
+      \end{tikzpicture}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.2em}
+  \centering
+\end{frame}
+
+% 11 --- ~50 s: what protection costs; both panels share the same MAE scale (0.42 cm per minute).
+\begin{frame}{Privacy: utility cost}
+  \begin{columns}[T]
+    \begin{column}{0.48\textwidth}
+      \centering
+      \footnotesize\textbf{k-anonymity ($k=5$), explainable LightGBM}\\[0.6em]
+      \begin{tikzpicture}[x=0.42cm, y=0.7cm, every node/.style={font=\scriptsize}]
+        \foreach \name/\kept/\mae/\col [count=\i] in
+            {No protection/100\%/3.91/black!30, {Hour, zone}/49\%/4.78/trainblue,
+             {3 hours, zone}/74\%/4.54/trainblue, {3 hours, borough}/100\%/6.45/validorange} {
+          \fill[\col] (0, -\i-0.28) rectangle (\mae, -\i+0.28);
+          \node[anchor=east, align=right] at (-0.1, -\i) {\name\\[-0.2em]\textcolor{black!55}{\kept\ trips kept}};
+          \node[anchor=west] at (\mae+0.05, -\i) {\mae};
+        }
+        \draw[black!40] (0, -0.5) -- (0, -4.5);
+      \end{tikzpicture}\\[0.6em]
+      \parbox{0.92\linewidth}{\scriptsize Suppression drops rare routes and airport trips first (37\% of airport trips kept at hourly detail);
+        boroughs keep every trip but lose the route, and the explanation moves from the route (60\%\,$\rightarrow$\,4\%) to the borough pair (49\%)}
+    \end{column}
+    \begin{column}{0.48\textwidth}
+      \centering
+      \footnotesize\textbf{Differential privacy, log-linear model}\\[0.6em]
+      \begin{tikzpicture}[x=0.42cm, y=0.7cm, every node/.style={font=\scriptsize}]
+        \foreach \name/\mae/\col [count=\i] in
+            {No protection/4.24/black!30, {$\varepsilon = 10$}/4.24/trainblue,
+             {$\varepsilon = 1$}/4.24/trainblue, {$\varepsilon = 0.1$}/4.35/trainblue} {
+          \fill[\col] (0, -\i-0.28) rectangle (\mae, -\i+0.28);
+          \node[anchor=east] at (-0.1, -\i) {\name};
+          \node[anchor=west] at (\mae+0.05, -\i) {\mae};
+        }
+        % epsilon = 0.01 is far beyond the scale: the bar is cut and labelled.
+        \fill[validorange] (0, -5.28) rectangle (6.6, -4.72);
+        \draw[white, line width=1.5pt] (6.1, -5.4) -- (6.3, -4.6);
+        \node[anchor=east] at (-0.1, -5) {$\varepsilon = 0.01$};
+        \node[anchor=west] at (6.65, -5) {53.4};
+        \draw[black!40] (0, -0.5) -- (0, -5.5);
+      \end{tikzpicture}\\[0.6em]
+      \parbox{0.92\linewidth}{\scriptsize Almost free from $\varepsilon = 0.1$, as noise shrinks with 4\,M training trips;
+        useless at $\varepsilon = 0.01$, where the 2-coefficient filtered glass box still loses nothing (4.50)}
+    \end{column}
+  \end{columns}
+
+  \vspace{0.8em}
+  \centering
+  {\scriptsize\color{black!60} Test MAE on 2025, minutes\par}
+\end{frame}
+
+% 12 --- ~50 s: deployment, takeaways, limitations.
+\begin{frame}{Deployment and conclusions}
+  \begin{itemize}
+    \item Engineered route, time and season statistics link the three parts:
+      \begin{itemize}
+        \item 13 \highlight{readable} features cost 2\% of MAE against raw and converge in far fewer trees
+        \item 3 features carry 80\% of the explanation
+        \item glass box with \highlight{differentially private coefficients} at almost no cost
+      \end{itemize}
+    \item The details that make features useful make trips \highlight{linkable}
+    \item Covariate shift $\Rightarrow$ retrain on recent months, monitor error by month and route
+    \item Multiple releases of the same trips: round fare and distance, otherwise they link the releases (33\% $\rightarrow$ 0.06\%)
+  \end{itemize}
+\end{frame}
+
+\end{document}

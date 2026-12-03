@@ -1,0 +1,12 @@
+attacker,release,median_candidates,unique_match_pct,destination_certain_pct,destination_best_guess_pct,tip_band_certain_pct
+A,"Published TLC format (seconds), zone",13,3.53333,3.66667,22.9667,5.46667
+A,"Hour, zone",197,0.0666667,0.133333,11.9,2
+A,"3 hours, zone",566.5,0,0.0333333,10.5667,1.6
+A,"3 hours, borough",18367,0,0,6,0.1
+A,"Day, borough",123236,0,0,5.4,0
+B,"Published TLC format (seconds), zone",1,68.0333,100,100,78.9333
+B,"Hour, zone",5,15.7333,100,100,23.7
+B,"3 hours, zone",13.5,7.76667,100,100,10.7333
+B,"3 hours, borough",16992,0.0666667,0.366667,8.36667,0.333333
+B,"Day, borough",114280,0,0.2,7.43333,0
+A,No release (base rate),,,,8.46667,

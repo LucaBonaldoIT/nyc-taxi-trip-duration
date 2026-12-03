@@ -1,0 +1,10 @@
+attribute,role,pearson,spearman,mutual_information
+fare_amount,"post-trip, join key in linkage attack",0.775051,0.937801,1.38525
+trip_distance,post-trip,0.788535,0.836261,0.657517
+PULocationID,"predictor, quasi-identifier",,,0.134641
+RatecodeID,predictor,,,0.113028
+DOLocationID,"predictor, quasi-identifier",,,0.112775
+passenger_count,predictor,0.0206748,-0.00620464,0.0169033
+pickup_hour,predictor,,,0.0132933
+pickup_dayofweek,predictor,,,0.0046919
+VendorID,predictor,,,0

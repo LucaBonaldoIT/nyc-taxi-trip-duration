@@ -1,0 +1,10 @@
+\section{Introduction and Business Understanding}
+\label{sec:introduction}
+
+Estimating how long a taxi trip will take when the passenger gets in is a basic service, and New York City publishes every yellow-taxi trip~\cite{tlc}. In 2014, photographs of celebrities entering cabs were matched to these records, revealing where they went and how much they tipped~\cite{tockar2014}.
+
+The project follows CRISP-DM~\cite{crispdm} and studies three interacting aspects, as readable features give readable explanations, while the details that make features informative also enable re-identification.
+
+Trip-duration prediction on these records was popularised by a Kaggle competition~\cite{kaggle2017} and neural estimators~\cite{jindal2017}, and ride-hailing platforms use deep models over trajectories~\cite{wang2018deeptte,wang2018wdr}; their richer inputs and other years make their figures not comparable.
+
+Stakeholders are passengers, who receive an arrival time, dispatchers and the city, which publishes the data. The prediction is made at pickup, with the destination known, for future trips, learned from 2024 and applied to 2025. Under- and overestimates both cost, so accuracy is measured by the mean absolute error (MAE). The business goal is an arrival time a passenger can trust, set at an MAE under 4 minutes. The data-mining goals are (i) interpretable features within 5\% of the MAE of a raw baseline, (ii) explanations with at most three features carrying 80\% of the attribution and stable across training runs (Spearman's $\rho \geq 0.8$), and (iii) the re-identification risk of the published data measured, together with the cost of at least two defences.
