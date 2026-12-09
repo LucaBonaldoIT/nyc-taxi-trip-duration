@@ -10,6 +10,8 @@ Outputs (artifacts/tables/):
   privacy_release_join.csv       linkage between two releases of the same trips
   privacy_k_anonymity.csv        model utility and explanation concentration when trained on k-anonymous data
   privacy_k_anonymity_shap.csv   share of SHAP attribution per feature for each k-anonymous release
+  privacy_unique_by_zone.csv     share of card trips unique for the tip attack, by pickup zone
+and artifacts/figures/error_risk_maps.pdf, shap_under_protection.pdf
   privacy_dp.csv                 differentially private log-linear model vs. epsilon
 """
 
@@ -18,10 +20,10 @@ import pandas as pd
 from diffprivlib.accountant import BudgetAccountant
 from diffprivlib.models import LinearRegression as DPLinearRegression
 
-from taxi_duration import config, features, modeling, privacy
+from taxi_duration import config, features, modeling, plots, privacy
 from taxi_duration import explainability as xai
 from taxi_duration.artifacts import save_table
-from taxi_duration.data import add_context, final_masks, load_release, load_trips, scoped_month
+from taxi_duration.data import add_context, final_masks, load_release, load_trips, load_zone_shapes, scoped_month
 
 VICTIMS = 3_000
 SHAP_SAMPLE = 5_000  # test trips on which each protected model is explained
@@ -223,6 +225,20 @@ def differential_privacy(trips: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+def uniqueness_by_zone(release: pd.DataFrame) -> pd.DataFrame:
+    """Share of card trips that are unique for the tip attack at hourly detail, by pickup zone."""
+    card = release[release.payment_type == 1]
+    hour = card.tpep_pickup_datetime.dt.floor("h")
+
+    # Size of each group of trips sharing hour, pickup zone and dropoff zone.
+    group_size = card.groupby([hour, card.PULocationID, card.DOLocationID]).PULocationID.transform("size")
+    is_unique = (group_size == 1).rename("unique")
+
+    table = is_unique.groupby(card.PULocationID).agg(trips="size", unique_pct="mean")
+    table["unique_pct"] = 100 * table.unique_pct
+    return table.reset_index()
+
+
 def main() -> None:
     # Risk: complete published data of the test year.
     release = load_release()
@@ -235,11 +251,18 @@ def main() -> None:
     save_table("privacy_sighting_attack", sighting_attacks(week))
     save_table("privacy_release_join", release_join(week))
 
+    # Where passengers are exposed, mapped next to where the model is weak (run_explainability.py).
+    unique_by_zone = uniqueness_by_zone(release)
+    save_table("privacy_unique_by_zone", unique_by_zone)
+    errors_by_zone = pd.read_csv(config.TABLES_DIR / "explainability_errors_by_zone.csv")
+    plots.error_risk_maps(errors_by_zone, unique_by_zone, load_zone_shapes())
+
     # Cost of protection: training year -> test year.
     trips = load_trips()
     utility, explanations = k_anonymity_utility(trips)
     save_table("privacy_k_anonymity", utility)
     save_table("privacy_k_anonymity_shap", explanations)
+    plots.shap_under_protection(explanations)
     save_table("privacy_dp", differential_privacy(trips))
 
 

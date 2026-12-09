@@ -17,9 +17,9 @@ COLUMNS = [
 
 
 def download(overwrite: bool = False) -> None:
-    """Fetch every monthly file of the training and test years, and the zone lookup."""
+    """Fetch every monthly file of the training and test years, the zone lookup and the zone polygons."""
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
-    sources = [(config.ZONES_URL, config.ZONES_FILE)]
+    sources = [(config.ZONES_URL, config.ZONES_FILE), (config.ZONE_SHAPES_URL, config.ZONE_SHAPES_FILE)]
     for year in (config.TRAIN_YEAR, config.TEST_YEAR):
         for month in config.MONTHS:
             url = config.TRIPS_URL.format(year=year, month=month)
@@ -36,6 +36,17 @@ def load_zones() -> pd.DataFrame:
     """Official TLC zone lookup, indexed by LocationID (columns: Borough, Zone)."""
     zones = pd.read_csv(config.ZONES_FILE)
     return zones.set_index("LocationID")
+
+
+def load_zone_shapes():
+    """Official TLC taxi-zone polygons, indexed by LocationID, in Web Mercator for map tiles."""
+    import geopandas as gpd  # only needed for maps
+
+    shapes = gpd.read_file(f"zip://{config.ZONE_SHAPES_FILE}!taxi_zones/taxi_zones.shp")
+
+    # A few zones are split into several rows (islands): merge them into one polygon per zone.
+    shapes = shapes.dissolve(by="LocationID")
+    return shapes.to_crs(epsg=3857)
 
 
 # --------------------------------------------------------------------------- #

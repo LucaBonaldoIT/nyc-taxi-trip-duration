@@ -22,7 +22,7 @@ import pandas as pd
 
 from taxi_duration import config, plots, understanding
 from taxi_duration.artifacts import save_table
-from taxi_duration.data import load_source, load_trips, scope_filters
+from taxi_duration.data import load_source, load_trips, load_zone_shapes, scope_filters
 
 
 def complete_year_counts(year: int):
@@ -105,6 +105,11 @@ def main() -> None:
 
     # Multivariate.
     plots.hour_weekday_heatmap(train_trips.tpep_pickup_datetime, train_trips.duration)
+
+    # Where trips start and end, on an OpenStreetMap basemap.
+    shapes = load_zone_shapes()
+    plots.zone_maps(train_trips, shapes)
+    plots.shift_map(trips, shapes, config.TRAIN_YEAR, config.TEST_YEAR)
 
 
 if __name__ == "__main__":

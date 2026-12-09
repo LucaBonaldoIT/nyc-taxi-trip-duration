@@ -7,6 +7,7 @@ Outputs (artifacts/tables/):
   explainability_global.csv     mean |SHAP|, its spread across seeds and permutation importance per feature
   explainability_summary.json   concentration / agreement / stability, local cases, glass-box coefficients
   explainability_errors.csv     test MAE by route familiarity
+  explainability_errors_by_zone.csv  test MAE by pickup zone, for the error map
   explainability_groups.csv     SHAP and permutation importance per feature group (where, time, season, ...)
 and artifacts/figures/shap_shares.pdf
 
@@ -143,6 +144,9 @@ def main() -> None:
     errors = test_trips.groupby("route_familiarity", observed=True).abs_error.agg(trips="size", MAE="mean")
     errors = errors.reset_index()
 
+    # Error by pickup zone, mapped next to the re-identification risk by run_privacy.py.
+    errors_by_zone = test_trips.groupby("PULocationID").abs_error.agg(trips="size", MAE="mean").reset_index()
+
     # ---- Glass-box model: its coefficients are the explanation --------------------------
     linear = modeling.fit_log_linear(x, y, fit)
     coefficients = dict(zip(modeling.log_linear_columns(x), linear.coef_.round(4)))
@@ -152,6 +156,8 @@ def main() -> None:
     plots.shap_shares(global_table)
     plots.shap_shares_column(global_table)
     save_table("explainability_errors", errors)
+    save_table("explainability_errors_by_zone", errors_by_zone)
+    plots.error_by_familiarity(errors)
     save_table("explainability_groups", pd.DataFrame(group_rows))
     save_json("explainability_summary", {
         "quality": quality,

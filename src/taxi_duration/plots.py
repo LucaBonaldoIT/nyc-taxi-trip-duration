@@ -137,6 +137,179 @@ def shap_shares_column(global_table: pd.DataFrame, top: int = 5) -> None:
     save(fig, "shap_shares_column")
 
 
+# OpenStreetMap's tile policy asks every application to identify itself.
+OSM_HEADERS = {"User-Agent": "nyc-taxi-trip-duration/0.1 (university project; "
+                             "https://github.com/LucaBonaldoIT/nyc-taxi-trip-duration)"}
+
+
+def zone_basemap(ax, shapes) -> None:
+    """Common map background: NYC extent, OpenStreetMap tiles and the three airports labelled."""
+    import contextily as ctx  # only needed for maps; downloads the basemap tiles
+
+    xmin, ymin, xmax, ymax = shapes.total_bounds
+    ax.set_xlim(xmin, xmax)
+    ax.set_ylim(ymin, ymax)
+    ctx.add_basemap(ax, source=ctx.providers.OpenStreetMap.Mapnik, headers=OSM_HEADERS, attribution_size=5)
+
+    # Direct labels for the three airports, the main sources and sinks outside Manhattan.
+    for zone_id, label in [(132, "JFK"), (138, "LGA"), (1, "EWR")]:
+        point = shapes.loc[zone_id].geometry.representative_point()
+        ax.annotate(label, (point.x, point.y), xytext=(4, 4), textcoords="offset points",
+                    fontsize=7, color=TEXT, fontweight="bold")
+    ax.set_axis_off()
+
+
+def zone_maps(trips: pd.DataFrame, shapes) -> None:
+    """Where trips start and end: taxi zones coloured by pickups and dropoffs, on an OpenStreetMap basemap.
+
+    trips   sampled trips (PULocationID, DOLocationID)
+    shapes  zone polygons in Web Mercator, indexed by LocationID (data.load_zone_shapes)
+    """
+    pickups = trips.PULocationID.value_counts()
+    dropoffs = trips.DOLocationID.value_counts()
+
+    # One colour scale for both maps; trips span four orders of magnitude, hence a log scale.
+    vmax = max(pickups.max(), dropoffs.max())
+    norm = LogNorm(vmin=10, vmax=vmax, clip=True)
+
+    fig, axes = plt.subplots(1, 2, figsize=(PAGE_WIDTH_IN, 3.3))
+    for ax, counts, title in zip(axes, [pickups, dropoffs], ["Pickups (where trips start)", "Dropoffs (where trips end)"]):
+        # Zones never used in this role stay uncoloured, so the basemap shows through.
+        zones = shapes.join(counts.rename("trips"), how="inner")
+        zones.plot(ax=ax, column="trips", cmap=SEQUENTIAL, norm=norm, alpha=0.85,
+                   edgecolor="white", linewidth=0.15)
+        zone_basemap(ax, shapes)
+        ax.set_title(title, loc="left", color=TEXT)
+
+    # Shared colour bar under both maps.
+    mappable = plt.cm.ScalarMappable(norm=norm, cmap=SEQUENTIAL)
+    bar = fig.colorbar(mappable, ax=axes, orientation="horizontal", fraction=0.04, pad=0.02, aspect=50)
+    bar.set_label("Trips per zone, 2024 (10% sample, log scale)")
+    bar.outline.set_visible(False)
+    save(fig, "zone_maps")
+
+
+def shift_map(trips: pd.DataFrame, shapes, train_year: int, test_year: int, min_trips: int = 100) -> None:
+    """Covariate shift on the map: how each zone's share of pickups and dropoffs changed between years.
+
+    The change is the ratio of shares (test year / training year) on a log scale: blue zones
+    lost share, red zones gained it. Zones with fewer than `min_trips` in either year are left out.
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(PAGE_WIDTH_IN, 3.3))
+    norm = plt.Normalize(vmin=-1, vmax=1)  # log2 of the ratio: -1 = half the share, +1 = double
+
+    for ax, column, title in zip(axes, ["PULocationID", "DOLocationID"], ["Pickups", "Dropoffs"]):
+        before = trips.loc[trips.year == train_year, column].value_counts()
+        after = trips.loc[trips.year == test_year, column].value_counts()
+        enough = (before >= min_trips) & (after.reindex(before.index) >= min_trips)
+
+        # Share of all trips in each zone, then the change of that share.
+        share_before = before / before.sum()
+        share_after = after.reindex(before.index) / after.sum()
+        change = np.log2(share_after / share_before)[enough]
+
+        zones = shapes.join(change.rename("change"), how="inner")
+        zones.plot(ax=ax, column="change", cmap=DIVERGING.reversed(), norm=norm, alpha=0.85,
+                   edgecolor="white", linewidth=0.15)
+        zone_basemap(ax, shapes)
+        ax.set_title(f"{title}: share of trips, {test_year} vs {train_year}", loc="left", color=TEXT)
+
+    mappable = plt.cm.ScalarMappable(norm=norm, cmap=DIVERGING.reversed())
+    bar = fig.colorbar(mappable, ax=axes, orientation="horizontal", fraction=0.04, pad=0.02, aspect=50,
+                       ticks=[-1, -0.5, 0, 0.5, 1])
+    bar.ax.set_xticklabels(["half", "0.7x", "same", "1.4x", "double"])
+    bar.set_label(f"Change of the zone's share of trips (zones with at least {min_trips} trips in both samples)")
+    bar.outline.set_visible(False)
+    save(fig, "shift_map")
+
+
+def error_risk_maps(errors_by_zone: pd.DataFrame, unique_by_zone: pd.DataFrame, shapes, min_trips: int = 100) -> None:
+    """Where the model is weak and where passengers are exposed, by pickup zone.
+
+    errors_by_zone  PULocationID, trips, MAE (test year, explainable model)
+    unique_by_zone  PULocationID, trips, unique_pct (card trips unique for the tip attack at hourly detail)
+    """
+    fig, axes = plt.subplots(1, 2, figsize=(PAGE_WIDTH_IN, 3.5))
+    panels = [
+        (errors_by_zone, "MAE", "Model error by pickup zone", "MAE (minutes), 2025", plt.Normalize(2, 12)),
+        (unique_by_zone, "unique_pct", "Re-identification risk by pickup zone",
+         "Card trips unique on hour and both zones (%)", plt.Normalize(0, 100)),
+    ]
+    for ax, (table, column, title, label, norm) in zip(axes, panels):
+        enough = table[table.trips >= min_trips].set_index("PULocationID")[column]
+        zones = shapes.join(enough.rename("value"), how="inner")
+        zones.plot(ax=ax, column="value", cmap=SEQUENTIAL, norm=norm, alpha=0.85,
+                   edgecolor="white", linewidth=0.15)
+        zone_basemap(ax, shapes)
+        ax.set_title(title, loc="left", color=TEXT)
+
+        # Each map measures something different, so each gets its own colour bar.
+        mappable = plt.cm.ScalarMappable(norm=norm, cmap=SEQUENTIAL)
+        bar = fig.colorbar(mappable, ax=ax, orientation="horizontal", fraction=0.05, pad=0.03, aspect=30)
+        bar.set_label(label)
+        bar.outline.set_visible(False)
+    save(fig, "error_risk_maps")
+
+
+def shap_under_protection(shap_table: pd.DataFrame) -> None:
+    """How k-anonymity changes the explanation: SHAP shares of the explainable model per release."""
+    groups = {
+        "route typical duration": ["route_typical_min"],
+        "hour and month slowdowns": ["hour_week_slowdown", "month_slowdown"],
+        "borough pair": ["borough_pair"],
+        "rate code": ["rate_code"],
+        "route familiarity": ["route_familiarity_log"],
+    }
+    colors = CATEGORICAL[:len(groups)] + [GRID]  # fixed categorical order, grey for the rest
+    releases = ["Raw", "Hour, zone, k=5", "3 hours, zone, k=5", "6 hours, zone, k=10", "3 hours, borough, k=5"]
+    labels = ["No protection", "Hour, zone, k=5", "3 hours, zone, k=5", "6 hours, zone, k=10", "3 hours, borough, k=5"]
+
+    # Share of each group per release; everything else is "other".
+    shares = shap_table.pivot(index="release", columns="feature", values="shap_share").reindex(releases)
+    stacked = pd.DataFrame(index=releases)
+    for name, members in groups.items():
+        stacked[name] = shares[members].sum(axis=1)
+    stacked["other"] = 1 - stacked.sum(axis=1)
+
+    fig, ax = plt.subplots(figsize=(PAGE_WIDTH_IN, 2.4))
+    left = np.zeros(len(releases))
+    y = np.arange(len(releases))[::-1]  # first release on top
+    for color, name in zip(colors, stacked.columns):
+        values = 100 * stacked[name].to_numpy()
+        ax.barh(y, values, left=left, color=color, height=0.6, edgecolor="white", linewidth=1, label=name)
+        # Direct labels only on segments wide enough to hold them.
+        for yi, value, start in zip(y, values, left):
+            if value >= 8:
+                ax.text(start + value / 2, yi, f"{value:.0f}%", ha="center", va="center", fontsize=7,
+                        color="white" if color != GRID else TEXT)
+        left += values
+
+    ax.set_yticks(y, labels)
+    ax.set_xlim(0, 100)
+    ax.set_xlabel("Share of SHAP attribution (%)")
+    ax.grid(axis="y", visible=False)
+    ax.legend(loc="lower left", bbox_to_anchor=(0, 1.0), ncol=3, handlelength=1.2, columnspacing=1.0)
+    save(fig, "shap_under_protection")
+
+
+def error_by_familiarity(errors: pd.DataFrame) -> None:
+    """MAE of the explainable model by how many past trips the route's typical duration rests on."""
+    labels = ["at most 10", "11 to 100", "more than 100"]
+    fig, ax = plt.subplots(figsize=(COLUMN_WIDTH_IN, 1.8))
+    bars = ax.barh(labels[::-1], errors.MAE.to_numpy()[::-1], color=BLUE, height=0.6)
+
+    # Value and number of test trips at the end of each bar.
+    for bar, mae, trips in zip(bars, errors.MAE.to_numpy()[::-1], errors.trips.to_numpy()[::-1]):
+        ax.annotate(f"{mae:.1f} min ({trips:,} trips)", xy=(bar.get_width(), bar.get_y() + bar.get_height() / 2),
+                    xytext=(3, 0), textcoords="offset points", va="center", fontsize=7, color=TEXT)
+
+    ax.set_xlim(0, 13)
+    ax.set_xlabel("Test MAE, 2025 (minutes)")
+    ax.set_ylabel("Past trips on the route")
+    ax.grid(axis="y", visible=False)
+    save(fig, "error_by_familiarity")
+
+
 # --------------------------------------------------------------------------- #
 # Data understanding figures for the guide: univariate / bivariate / multivariate
 # --------------------------------------------------------------------------- #

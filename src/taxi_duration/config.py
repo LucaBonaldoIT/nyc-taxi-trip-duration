@@ -13,6 +13,8 @@ MODELS_DIR = ROOT / "artifacts" / "models"
 TRIPS_URL = "https://d37ci6vzurychx.cloudfront.net/trip-data/yellow_tripdata_{year}-{month:02d}.parquet"
 ZONES_URL = "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zone_lookup.csv"
 ZONES_FILE = DATA_DIR / "taxi_zone_lookup.csv"
+ZONE_SHAPES_URL = "https://d37ci6vzurychx.cloudfront.net/misc/taxi_zones.zip"
+ZONE_SHAPES_FILE = DATA_DIR / "taxi_zones.zip"  # polygons of the taxi zones, for maps
 
 
 def trips_file(year: int, month: int) -> Path:

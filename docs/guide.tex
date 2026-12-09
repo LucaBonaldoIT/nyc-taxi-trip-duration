@@ -162,6 +162,23 @@ For the other numeric attributes (Figure~\ref{fig:univariate-numeric}):
 
 \paragraph{Zones and routes.} Pickup and dropoff zones have about 260 levels each and no dominant value (the busiest zone, 132 = JFK Airport, has 4.8\% of pickups). A \emph{route} is a (pickup zone, dropoff zone) pair: there are 49,990 routes in 2024, and 23,342 of them occur at most ten times in the whole year (\texttt{understanding\_routes.csv}). With such \emph{high cardinality}, one-hot encoding (one binary column per value) would create tens of thousands of columns, and most routes have too few trips to learn their duration directly. Both motivate the target encoding of routes (Section~\ref{sec:preparation}).
 
+\paragraph{Where trips start and end.} Figure~\ref{fig:zone-maps} places the zones on a map: each of the 263 official taxi zones is a polygon, coloured by how many trips start in it (left) and end in it (right), on an OpenStreetMap background. The scale is logarithmic, as counts range from a few trips to more than a hundred thousand per zone in the sample.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{zone_maps}
+  \caption{Pickups and dropoffs per taxi zone in the 2024 sample, on an OpenStreetMap basemap (logarithmic scale).}
+  \label{fig:zone-maps}
+\end{figure}
+
+Three patterns stand out:
+\begin{itemize}
+  \item \textbf{Manhattan dominates both maps}: 89\% of pickups and 90\% of dropoffs are there, so most routes are short trips inside one borough.
+  \item \textbf{The airports are mostly origins.} JFK has almost five times more pickups than dropoffs (185,000 against 39,000 in the sample) and LaGuardia almost three times. Newark (EWR), in New Jersey, is the opposite: 10,400 dropoffs against 36 pickups, as New York yellow taxis take passengers there but rarely pick them up.
+  \item \textbf{The outer boroughs are destinations more than origins.} Brooklyn receives 4.0\% of dropoffs but supplies only 1.4\% of pickups: yellow taxis bring passengers there far more often than they pick them up there.
+\end{itemize}
+The pickup zone therefore carries information about the trip before it starts (an airport pickup is almost always a long trip into the city), which is why zone-level statistics are the core of the engineered features. The same asymmetry matters for privacy: a pickup in a rarely used zone narrows down who the passenger can be (Section~\ref{sec:privacy}).
+
 Figure~\ref{fig:long-tail} shows the long tail: routes are sorted from the most to the least frequent, and the curve gives the cumulative share of trips. In the complete year, the 1,504 most frequent routes already cover 80\% of trips; the remaining 48,000 share the last 20\%.
 
 \begin{figure}[H]
@@ -724,6 +741,15 @@ Concept drift is further divided by how it unfolds: \emph{sudden} (a new regulat
 \end{enumerate}
 The shift is gradual: small in March and April, clear from May. Its cause cannot be determined from the data alone. Congestion pricing started on 5 January 2025, but the change begins months later, so attributing it to the toll would be a guess.
 
+\paragraph{Where the mix changed.} Figure~\ref{fig:shift-map} shows the covariate shift on the map: each zone is coloured by how its share of all trips changed from 2024 to 2025, blue where it grew and red where it shrank (zones with fewer than 100 trips in either sample are left out). Manhattan stays almost unchanged in colour, as its share falls only from 88.9\% to 86.2\% of pickups, but nearly every zone of Brooklyn, Queens and the Bronx turns dark blue: Brooklyn's share of pickups grows from 1.4\% to 3.6\%, the Bronx's from 0.3\% to 0.8\%. Dropoffs move the same way, less sharply. These zones are far from Manhattan and seen less often in training, which is why the error grows in 2025 although the same trip takes as long as before.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{shift_map}
+  \caption{Change of each zone's share of pickups and dropoffs, 2025 against 2024 (blue: more trips than before, red: fewer).}
+  \label{fig:shift-map}
+\end{figure}
+
 \paragraph{Why the standard alarm did not ring.} The \textbf{Population Stability Index} (PSI) compares the distribution of a variable in a reference period ($r$) and a current period ($c$), after dividing it into bins:
 \[
 \text{PSI} = \sum_{\text{bins}} (c_i - r_i)\,\ln\frac{c_i}{r_i},
@@ -894,6 +920,13 @@ A dispatcher can read this directly: ``this route usually takes 49 minutes, at t
   \item MAE depends strongly on how familiar the route is (\texttt{explainability\_errors.csv}): 8.2 minutes on routes with at most 10 past trips (220,020 test trips), 5.1 with 11--100 (314,274) and 3.6 with more than 100 (4,058,985). The model is weakest where its main feature rests on little evidence, and the 2025 covariate shift pushes more trips toward exactly those routes.
 \end{itemize}
 
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=0.6\linewidth]{error_by_familiarity}
+  \caption{Test MAE of the explainable model by the number of past trips on the route (\texttt{explainability\_errors.csv}).}
+  \label{fig:familiarity}
+\end{figure}
+
 % =========================================================================
 \section{Privacy}
 \label{sec:privacy}
@@ -961,6 +994,17 @@ We use $t=0.3$. l-diversity and t-closeness are checked after suppressing groups
 For the destination attack (Table~\ref{tab:audit}), 19.3\% of trips are unique on exact minute and pickup zone, and almost none (0.7\%) at hourly detail. Diversity is never a problem, as from each zone and hour trips go to many destinations, but the destination fails t-closeness for most trips at any time detail. For the tip attack, 91.1\% of card trips are unique on exact minute and both zones. At hourly detail, 6.9\% are in groups where everyone tipped in the same band: the tip is revealed even though the group has 5 or more trips (l-diversity fails).
 
 The t-closeness failure for the destination attack is not a defect of the data but of the criterion here: where you are picked up strongly predicts where you go (Figure~\ref{fig:flows}), so a group of trips from one zone can never look like the whole city. Enforcing t-closeness would destroy exactly the information the model needs.
+
+\paragraph{Where risk and error meet.} Figure~\ref{fig:error-risk} maps two quantities by pickup zone: the error of the explainable model on 2025 trips (\texttt{explainability\_errors\_by\_zone.csv}), and the share of card trips that are unique for the tip attack at hourly detail in October 2025 (\texttt{privacy\_unique\_by\_zone.csv}). Zones with fewer than 100 trips are left out.
+
+\begin{figure}[H]
+  \centering
+  \includegraphics[width=\linewidth]{error_risk_maps}
+  \caption{Model error and re-identification risk by pickup zone.}
+  \label{fig:error-risk}
+\end{figure}
+
+The two maps light up in the same places. In Manhattan the error is 3.5 minutes and 19\% of card trips are unique; in Brooklyn the error is 6.3 minutes and 95\% are unique, in the Bronx 8.0 minutes and 96\%. Across the 211 zones with enough trips the two measures have a rank correlation of 0.73. Queens is an exception: its pickups are dominated by the two airports, where many passengers board at the same time, so only 28\% of its card trips are unique. The reason is the same for both: a zone with few trips gives the model little evidence and gives each passenger few look-alikes to hide among.
 
 \subsection{Cross-dataset linkage attacks}
 
@@ -1030,23 +1074,14 @@ The defence targets the tip attack's quasi-identifiers (hour bucket, pickup zone
 
 With QIs (hour, pickup zone, dropoff zone), most groups are small, so $k=5$ forces suppression of half of the training trips, and almost two thirds of airport trips: MAE rises by 22\%. Suppression removes \emph{rare} routes first, which are exactly those where the model was already weakest (Section~\ref{sec:xai}). Generalising to boroughs keeps nearly every trip but destroys the route information: MAE rises by 65\%.
 
-\paragraph{Protection changes the explanation.} Each model trained on a k-anonymous release is explained again, on the same 5,000 test trips (\texttt{privacy\_k\_anonymity\_shap.csv}).
+\paragraph{Protection changes the explanation.} Each model trained on a k-anonymous release is explained again, on the same 5,000 test trips (Figure~\ref{fig:shap-protection}).
 
-\begin{table}[H]
+\begin{figure}[H]
   \centering
-  \caption{Share of SHAP attribution of the explainable model under each release}
-  \small
-  \begin{tabular}{@{}lrrrrr@{}}
-    \toprule
-    Training data & Route typical & Borough pair & Rate code & Familiarity & Features for 80\% \\
-    \midrule
-    No protection & 60\% & 4\% & 4\% & 4\% & 3 \\
-    Hour, zone, $k=5$ & 53\% & 5\% & 4\% & \textbf{10\%} & 4 \\
-    3 hours, zone, $k=5$ & 57\% & 5\% & 3\% & 8\% & 3 \\
-    3 hours, borough, $k=5$ & \textbf{4\%} & \textbf{49\%} & \textbf{18\%} & 3\% & 3 \\
-    \bottomrule
-  \end{tabular}
-\end{table}
+  \includegraphics[width=\linewidth]{shap_under_protection}
+  \caption{Share of SHAP attribution of the explainable model under each release (\texttt{privacy\_k\_anonymity\_shap.csv}).}
+  \label{fig:shap-protection}
+\end{figure}
 
 Two effects appear:
 \begin{itemize}
