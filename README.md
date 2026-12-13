@@ -5,7 +5,7 @@ Predicting NYC Yellow Taxi trip duration at pickup, with a focus on how **featur
 
 - **Paper:** [`latex/paper.pdf`](latex/paper.pdf)
 - **Slides:** [`slides/slides.pdf`](slides/slides.pdf)
-- **Guide** explaining every part of the paper: build it with `make guide` (`docs/build/guide.pdf`)
+- **Guide** explaining every part of the paper in depth: [`docs/guide.pdf`](docs/guide.pdf)
 
 ## Repository structure
 
@@ -29,7 +29,7 @@ Predicting NYC Yellow Taxi trip duration at pickup, with a focus on how **featur
 │   └── models/              cached trained models (not versioned)
 ├── latex/                   paper (IEEEtran, 4 pages): main.tex + sections/, built paper.pdf
 ├── slides/                  presentation (Beamer, 12 slides), built slides.pdf
-├── docs/                    guide explaining every part of the paper in depth
+├── docs/                    guide explaining every part of the paper in depth, built guide.pdf
 └── data/                    downloaded data (not versioned)
 ```
 
@@ -49,7 +49,7 @@ make data     # downloads the 24 monthly files of 2024–2025 (~1.4 GB) into dat
 make experiments   # ~35 min on a laptop; writes artifacts/tables/ and artifacts/figures/
 make paper         # latex/paper.pdf
 make slides        # slides/slides.pdf
-make guide         # docs/build/guide.pdf
+make guide         # docs/guide.pdf
 ```
 
 Trained models are cached in `artifacts/models/` and reused by later scripts.

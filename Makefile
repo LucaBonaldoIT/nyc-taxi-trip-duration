@@ -10,7 +10,7 @@ help:
 	@echo "make experiments          run all experiments -> artifacts/tables/"
 	@echo "make paper                build the paper -> latex/paper.pdf"
 	@echo "make slides               build the slides -> slides/slides.pdf"
-	@echo "make guide                build docs/build/guide.pdf (explains the paper in depth)"
+	@echo "make guide                build the guide -> docs/guide.pdf (explains the paper in depth)"
 	@echo "make clean                remove LaTeX build output"
 	@echo "make clean-models         remove cached models (after changing features/parameters)"
 
@@ -51,6 +51,7 @@ slides:
 
 guide:
 	cd docs && $(LATEXMK) guide.tex
+	cp docs/build/guide.pdf docs/guide.pdf
 
 clean:
 	rm -rf latex/build slides/build docs/build
