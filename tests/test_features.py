@@ -1,9 +1,11 @@
-"""Target statistics are out-of-fold: no trip's own duration enters its own features."""
+"""Target statistics are out-of-fold, and a fitted pipeline predicts new trips on its own."""
 
+import joblib
 import numpy as np
 import pandas as pd
 
-from taxi_duration.features import explainable_features
+from taxi_duration import modeling
+from taxi_duration.features import ExplainableFeatures
 
 TARGET_FEATURES = ["route_typical_min", "route_familiarity_log", "hour_week_slowdown", "month_slowdown"]
 
@@ -28,28 +30,36 @@ def toy_trips(n=600, seed=0):
 
 def test_no_trip_sees_its_own_duration():
     trips = toy_trips()
-    fit = np.ones(len(trips), dtype=bool)
-    before = explainable_features(trips, fit)
+    before = ExplainableFeatures().fit_transform(trips, trips.duration)
 
     # Change one trip's duration at a time (others may legitimately use it); its own
     # target features must not move.
     for row in [0, 100, 250, 400]:
         changed = trips.copy()
         changed.loc[row, "duration"] = 119.0
-        after = explainable_features(changed, fit)
+        after = ExplainableFeatures().fit_transform(changed, changed.duration)
         for column in TARGET_FEATURES:
             assert before.at[row, column] == after.at[row, column], (row, column)
 
 
-def test_rows_outside_fit_use_fit_statistics_only():
+def test_new_trips_use_training_statistics_only():
     trips = toy_trips()
-    fit = (trips.month < 3).to_numpy()
-    before = explainable_features(trips, fit)
+    train = trips[trips.month < 3]
+    new = trips[trips.month == 3]
+    transformer = ExplainableFeatures().fit(train, train.duration)
 
-    # Durations of rows outside `fit` must not affect any feature.
-    changed = trips.copy()
-    changed.loc[~fit, "duration"] = 119.0
-    after = explainable_features(changed, fit)
+    # The durations of new trips are unknown at prediction time and must not matter.
+    unknown = new.assign(duration=np.nan)
+    pd.testing.assert_frame_equal(transformer.transform(new), transformer.transform(unknown))
 
-    for column in TARGET_FEATURES:
-        np.testing.assert_allclose(before[column], after[column])
+
+def test_saved_pipeline_predicts_new_trips(tmp_path):
+    trips = toy_trips()
+    train = trips[trips.month < 3]
+    new = trips[trips.month == 3].drop(columns="duration")
+
+    pipeline = modeling.lgbm_pipeline(ExplainableFeatures(), n_trees=5).fit(train, train.duration)
+    joblib.dump(pipeline, tmp_path / "pipeline.joblib")
+    reloaded = joblib.load(tmp_path / "pipeline.joblib")
+
+    np.testing.assert_allclose(pipeline.predict(new), reloaded.predict(new))

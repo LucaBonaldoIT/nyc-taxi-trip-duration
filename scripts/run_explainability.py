@@ -51,35 +51,33 @@ def main() -> None:
     shap_rows = rng.choice(test_rows, SHAP_SAMPLE, replace=False)
     permutation_rows = rng.choice(test_rows, PERMUTATION_SAMPLE, replace=False)
 
-    feature_sets = {
-        "Standard engineered": features.standard_features(trips),
-        "Explainable engineered": features.explainable_features(trips, fit),
-        "Explainable filtered": features.explainable_features(trips, fit, features.selected_columns()["explainable"]),
-    }
+    explained_sets = ["Standard engineered", "Explainable engineered", "Explainable filtered"]
 
     # ---- Global explanations and their quality ------------------------------------------
     global_rows, group_rows = [], []
     quality = {}
-    models = {}
-    for name, x in feature_sets.items():
-        # The same model trained with several seeds; the first is cached by run_feature_engineering.py.
-        shap_by_seed = []
-        for seed in STABILITY_SEEDS:
-            seed_model = modeling.cached_lgbm(name, x, y, fit, holdout, seed=seed)
-            shap_by_seed.append(xai.mean_abs_shap(seed_model, x.iloc[shap_rows]))
-            if seed == config.SEED:
-                models[name] = seed_model
-            print(f"{name}: SHAP for seed {seed}", flush=True)
+    pipelines = {}
+    for name in explained_sets:
+        # The same pipeline trained with several seeds; the first is cached by run_feature_engineering.py.
+        seed_pipelines = [modeling.cached_pipeline(name, features.feature_set(name), trips, y, fit, holdout, seed=seed)
+                          for seed in STABILITY_SEEDS]
+        pipeline = pipelines[name] = seed_pipelines[0]
+        model = pipeline.named_steps["model"]
 
-        model = models[name]
+        # SHAP and permutation work on the model's inputs: the test trips through the feature step.
+        x_shap = pipeline.named_steps["features"].transform(trips.iloc[shap_rows])
+        x_permutation = pipeline.named_steps["features"].transform(trips.iloc[permutation_rows])
+        y_permutation = y[permutation_rows]
+
+        shap_by_seed = [xai.mean_abs_shap(p.named_steps["model"], x_shap) for p in seed_pipelines]
         shap = shap_by_seed[0]
         shap_spread = pd.concat(shap_by_seed, axis=1).std(axis=1)
-        permutation = xai.permutation_mae_increase(model, x.iloc[permutation_rows], y[permutation_rows])
+        permutation = xai.permutation_mae_increase(model, x_permutation, y_permutation)
         quality[name] = xai.explanation_quality(shap_by_seed, permutation)
 
         # The same comparison on feature groups: equal length across sets, redundancy removed.
-        group_shap = xai.grouped_shap(model, x.iloc[shap_rows])
-        group_permutation = xai.grouped_permutation(model, x.iloc[permutation_rows], y[permutation_rows])
+        group_shap = xai.grouped_shap(model, x_shap)
+        group_permutation = xai.grouped_permutation(model, x_permutation, y_permutation)
         quality[name]["spearman_SHAP_vs_permutation_grouped"] = float(spearmanr(group_shap, group_permutation).statistic)
         quality[name]["top_group_agrees"] = bool(group_shap.idxmax() == group_permutation.idxmax())
         for group in group_shap.index:
@@ -88,7 +86,7 @@ def main() -> None:
                                "permutation_mae_increase_min": group_permutation[group]})
         print(name, quality[name], flush=True)
 
-        for feature in x.columns:
+        for feature in x_shap.columns:
             global_rows.append({
                 "feature_set": name,
                 "feature": feature,
@@ -99,13 +97,13 @@ def main() -> None:
             })
 
     # ---- Local explanations for predefined case types (explainable model) ---------------
-    x = feature_sets["Explainable engineered"]
-    model = models["Explainable engineered"]
+    pipeline = pipelines["Explainable engineered"]
+    model = pipeline.named_steps["model"]
     test_trips = trips[test].copy()
-    test_trips["prediction"] = model.predict(x[test])
+    test_trips["prediction"] = pipeline.predict(test_trips)
     test_trips["abs_error"] = (test_trips.prediction - test_trips.duration).abs()
 
-    x_test = x[test]
+    x_test = pipeline.named_steps["features"].transform(test_trips)
     weekday = test_trips.tpep_pickup_datetime.dt.dayofweek < 5
     jfk_to_manhattan = (test_trips.PULocationID == 132) & (test_trips.DO_borough == "Manhattan") & weekday
     # Case types are defined on the trips, not on features (selection may have removed the flags).
@@ -134,7 +132,7 @@ def main() -> None:
             "pickup": str(trips.at[row, "tpep_pickup_datetime"]),
             "route": route,
             "actual_min": float(trips.at[row, "duration"]),
-            **xai.local_explanation(model, x, row),
+            **xai.local_explanation(model, x_test, row),
         }
 
     # ---- Where is the model weak? Error by how familiar the route is --------------------
@@ -148,8 +146,9 @@ def main() -> None:
     errors_by_zone = test_trips.groupby("PULocationID").abs_error.agg(trips="size", MAE="mean").reset_index()
 
     # ---- Glass-box model: its coefficients are the explanation --------------------------
-    linear = modeling.fit_log_linear(x, y, fit)
-    coefficients = dict(zip(modeling.log_linear_columns(x), linear.coef_.round(4)))
+    glass_box = modeling.glass_box(features.feature_set("Explainable engineered")).fit(trips[fit], y[fit])
+    linear = glass_box.named_steps["model"].regressor_
+    coefficients = dict(zip(modeling.log_linear_columns(x_test), linear.coef_.round(4)))
 
     global_table = pd.DataFrame(global_rows)
     save_table("explainability_global", global_table)

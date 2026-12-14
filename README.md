@@ -14,9 +14,9 @@ Predicting NYC Yellow Taxi trip duration at pickup, with a focus on how **featur
 │   ├── config.py            paths, data URLs, years, sampling, CV folds, holdout, seed
 │   ├── data.py              download, inclusion rules, monthly sampling, CV, holdout and test masks
 │   ├── understanding.py     attribute types, univariate/bivariate analysis, data quality, dataset shift
-│   ├── features.py          raw, standard and explainable feature sets, seasonal features
+│   ├── features.py          feature sets as scikit-learn transformers (raw, standard, explainable)
 │   ├── selection.py         model-agnostic feature selection (relevance and redundancy filter)
-│   ├── modeling.py          LightGBM and glass-box log-linear model, metrics, paired bootstrap
+│   ├── modeling.py          model pipelines (features -> LightGBM, glass box), metrics, bootstrap
 │   ├── explainability.py    SHAP, permutation importance, explanation quality
 │   ├── privacy.py           k/l/t audit, linkage attacks, k-anonymous releases
 │   ├── plots.py             figures for paper and slides
@@ -80,6 +80,7 @@ After changing features or model parameters, run `make clean-models` first.
 - **Sampling:** uniform 10% of each month (stratified by month): 4.0 M trips for 2024, 4.6 M for 2025. Privacy is measured on complete, unsampled data.
 - **Validation:** time-series cross-validation on 2024 with expanding windows (Jan–Mar → Apr, Jan–May → Jun, Jan–Jul → Aug, Jan–Sep → Oct) reports how the error varies by season; inside each fold the number of trees is chosen on a random 5% holdout of the training months, so the reported month never tunes the model. The final model is trained on 95% of 2024; its number of trees is chosen by early stopping on the other 5%, a random holdout covering every month. It is tested once on all of 2025; differences from the raw baseline get a 95% interval from a paired bootstrap over test days.
 - **Feature selection:** a model-agnostic filter on the standard set (mutual information with duration ≥ 0.01 nats; less than 90% of a feature's information shared with a more relevant kept feature), on training trips only. The explainable set is built from the information it keeps.
+- **Pipelines:** every model is a scikit-learn `Pipeline` of a feature-set transformer and an estimator. The explainable transformer learns its route, hour and month statistics in `fit`, encodes training trips out-of-fold in `fit_transform`, and looks the statistics up for any trip in `transform`, so a saved pipeline (`artifacts/models/*.joblib`) predicts new trips on its own.
 - **Information rule:** only fields known at pickup. No fare, tip, tolls, actual distance or dropoff time as predictors.
 - **Leakage control:** target-derived features are computed out-of-fold on training data: route and hour statistics by month, month statistics by random fold, so no trip sees its own duration (checked by `tests/`).
 - **Optimism of the test MAE:** the inclusion rules use duration, distance and fare, which are unknown at pickup, so the test set is cleaner than live traffic.

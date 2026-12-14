@@ -4,8 +4,8 @@
 - standard:     a conventional engineered set (cyclical time, zones, routes, season).
 - explainable:  13 features, each with a one-sentence meaning a non-expert can check.
 
-Features learned from the target are fitted on the rows in `fit` only (the training months
-of a cross-validation fold, or the whole training year for the final model).
+Each set is a scikit-learn transformer, the first step of a model Pipeline. Features learned
+from the target are fitted on the training trips only, and stored for new trips.
 """
 
 import json
@@ -13,6 +13,8 @@ import json
 import numpy as np
 import pandas as pd
 from pandas.tseries.holiday import USFederalHolidayCalendar
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.preprocessing import FunctionTransformer
 
 from . import config
 from .data import load_zones
@@ -59,7 +61,7 @@ def raw_features(trips: pd.DataFrame, parse_calendar: bool) -> pd.DataFrame:
 # --------------------------------------------------------------------------- #
 # Standard engineered features
 # --------------------------------------------------------------------------- #
-def standard_features(trips: pd.DataFrame) -> pd.DataFrame:
+def standard_features(trips: pd.DataFrame, columns: list[str] | None = None) -> pd.DataFrame:
     zones = load_zones()
     pickup = trips.tpep_pickup_datetime
     hour = pickup.dt.hour
@@ -107,82 +109,86 @@ def standard_features(trips: pd.DataFrame) -> pd.DataFrame:
     features["DO_is_airport"] = trips.DOLocationID.isin(config.AIRPORT_ZONES).astype("int8")
     route = trips.PULocationID.astype(str) + "_" + trips.DOLocationID.astype(str)
     features["route"] = as_category(route)
-    return features
+    return features if columns is None else features[columns]
 
 
 # --------------------------------------------------------------------------- #
 # Explainable engineered features
 # --------------------------------------------------------------------------- #
-def route_encodings(trips, route, borough_pair, hour_of_week, fit, apply):
-    """Learn route and hour-of-week statistics on the `fit` rows; apply them to the `apply` rows.
+MONTH_SLOWDOWN_FOLDS = 5
+SHRINKAGE_TRIPS = 10  # a route's median is trusted as if backed by this many extra borough-pair trips
 
-    Returns three arrays for the `apply` rows:
-      typical      the route's usual duration in minutes
-      familiarity  log(1 + number of past trips on that route)
-      slowdown     how much slower than usual trips are at that hour of the week
-    """
-    fit_trips = trips[fit]
-    fit_route = route[fit]
 
-    # Median duration and trip count of every route seen in the fitting rows.
-    route_stats = fit_trips.groupby(fit_route).duration.agg(["median", "size"])
-    pair_median = fit_trips.groupby(borough_pair[fit]).duration.median()
-    overall_median = fit_trips.duration.median()
+def route_key(trips: pd.DataFrame) -> pd.Series:
+    return trips.PULocationID.astype(str) + ">" + trips.DOLocationID.astype(str)
 
-    # Look the statistics up for the rows to encode.
-    apply_route = route[apply]
-    n_trips = apply_route.map(route_stats["size"]).fillna(0).to_numpy()
-    route_median = apply_route.map(route_stats["median"]).to_numpy()
-    pair_fallback = borough_pair[apply].map(pair_median).fillna(overall_median).to_numpy()
 
-    # Rarely seen routes are pulled toward their borough-pair median (10 pseudo-trips).
-    weight = n_trips / (n_trips + 10)
+def borough_pair_key(trips: pd.DataFrame) -> pd.Series:
+    return trips.PU_borough + ">" + trips.DO_borough
+
+
+def time_slot(trips: pd.DataFrame, by_hour_of_day: bool) -> pd.Series:
+    """Hour of the week (168 slots), or hour of the day (24) when weekday information is not used."""
+    pickup = trips.tpep_pickup_datetime
+    if by_hour_of_day:
+        return pickup.dt.hour
+    return pickup.dt.dayofweek * 24 + pickup.dt.hour
+
+
+def learn_statistics(trips: pd.DataFrame, duration: pd.Series, by_hour_of_day: bool) -> dict:
+    """Route, borough-pair, time-slot and month statistics of the given training trips."""
+    route = route_key(trips)
+
+    # Median duration and number of trips of every route seen.
+    route_stats = duration.groupby(route).agg(["median", "size"])
+
+    # Slowdowns: median ratio between a trip's duration and its route's median.
+    ratio = duration / route.map(route_stats["median"])
+    return {
+        "route": route_stats,
+        "pair_median": duration.groupby(borough_pair_key(trips)).median(),
+        "overall_median": duration.median(),
+        "slot_slowdown": ratio.groupby(time_slot(trips, by_hour_of_day)).median(),
+        "month_slowdown": ratio.groupby(trips.month).median(),
+    }
+
+
+def apply_statistics(trips: pd.DataFrame, statistics: dict, by_hour_of_day: bool) -> pd.DataFrame:
+    """Look the learned statistics up for any trips, seen in training or not."""
+    route = route_key(trips)
+    n_trips = route.map(statistics["route"]["size"]).fillna(0).to_numpy()
+    route_median = route.map(statistics["route"]["median"]).to_numpy()
+    pair_fallback = borough_pair_key(trips).map(statistics["pair_median"])
+    pair_fallback = pair_fallback.fillna(statistics["overall_median"]).to_numpy()
+
+    # Rarely seen routes are pulled toward their borough-pair median; unseen ones take it.
+    weight = n_trips / (n_trips + SHRINKAGE_TRIPS)
     blended = weight * route_median + (1 - weight) * pair_fallback
     typical = np.where(n_trips > 0, blended, pair_fallback)
 
-    # Slowdown: median ratio between a trip's duration and its route's median, per hour of the week.
-    fit_route_median = fit_route.map(route_stats["median"])
-    ratio = fit_trips.duration / fit_route_median
-    slowdown_by_hour = ratio.groupby(hour_of_week[fit]).median()
-    slowdown = hour_of_week[apply].map(slowdown_by_hour).fillna(1.0).to_numpy()
+    # Unseen time slots and months get 1.0: no slowdown can be learned for them.
+    slot_slowdown = time_slot(trips, by_hour_of_day).map(statistics["slot_slowdown"]).fillna(1.0)
+    month_slowdown = trips.month.map(statistics["month_slowdown"]).fillna(1.0)
 
-    familiarity = np.log1p(n_trips)
-    return typical, familiarity, slowdown
-
-
-MONTH_SLOWDOWN_FOLDS = 5
-
-
-def slowdown_by_month(trips, route, fit) -> pd.Series:
-    """Median ratio between a trip's duration and its route's median, per calendar month."""
-    fit_trips = trips[fit]
-    fit_route = route[fit]
-    route_median = fit_route.map(fit_trips.groupby(fit_route).duration.median())
-    ratio = fit_trips.duration / route_median
-    return ratio.groupby(fit_trips.month).median()
+    encoded = pd.DataFrame(index=trips.index)
+    encoded["typical"] = typical
+    encoded["familiarity"] = np.log1p(n_trips)
+    encoded["slot_slowdown"] = slot_slowdown.to_numpy()
+    encoded["month_slowdown"] = month_slowdown.to_numpy()
+    return encoded
 
 
-def month_slowdown(trips, route, fit) -> np.ndarray:
-    """How much slower than usual trips are in each calendar month, learned on the `fit` rows.
+def month_folds(index: pd.Index) -> np.ndarray:
+    """Random fold of each row for the out-of-fold month slowdown.
 
-    Out-of-fold like the route statistics: the fitting rows are split at random into five
-    folds and each fold is encoded with the other four, so no trip sees its own duration.
-    Every other row is encoded with all fitting rows. A month absent from the fitting rows
-    gets 1.0: the model can only use seasons it has seen.
+    The fold is tied to the row's index label, so a trip keeps its fold whichever subset of
+    trips is passed (a longer random draw starts with the same values as a shorter one).
     """
-    # Random folds (not months): a month's factor must come from trips of that same month.
     rng = np.random.default_rng(config.SEED)
-    fold = rng.integers(0, MONTH_SLOWDOWN_FOLDS, size=len(trips))
-    blocks = []
-    for k in range(MONTH_SLOWDOWN_FOLDS):
-        blocks.append((fit & (fold != k), fit & (fold == k)))
-    blocks.append((fit, ~fit))
-
-    slowdown = np.empty(len(trips))
-    for fit_rows, apply_rows in blocks:
-        by_month = slowdown_by_month(trips, route, fit_rows)
-        slowdown[apply_rows] = trips.month[apply_rows].map(by_month).fillna(1.0).to_numpy()
-    return slowdown
+    labels = index.to_numpy()
+    if pd.api.types.is_integer_dtype(labels) and labels.min() >= 0:
+        return rng.integers(0, MONTH_SLOWDOWN_FOLDS, size=labels.max() + 1)[labels]
+    return rng.integers(0, MONTH_SLOWDOWN_FOLDS, size=len(labels))
 
 
 # The standard features each explainable feature is derived from: it is built only if at
@@ -228,65 +234,117 @@ def selected_columns() -> dict:
     return json.loads(path.read_text())
 
 
-def explainable_features(trips: pd.DataFrame, fit: np.ndarray, columns: list[str] | None = None) -> pd.DataFrame:
+# --------------------------------------------------------------------------- #
+# Feature sets as scikit-learn transformers: the first step of every model Pipeline
+# --------------------------------------------------------------------------- #
+# LightGBM stores the categories it was trained on and reapplies them when predicting, so
+# the stateless sets need no fitting: a FunctionTransformer around the builder is enough.
+def raw_transformer(parse_calendar: bool = True) -> FunctionTransformer:
+    return FunctionTransformer(raw_features, kw_args={"parse_calendar": parse_calendar})
+
+
+def standard_transformer(columns: list[str] | None = None) -> FunctionTransformer:
+    return FunctionTransformer(standard_features, kw_args={"columns": columns})
+
+
+class ExplainableFeatures(TransformerMixin, BaseEstimator):
     """Features a dispatcher can read, e.g. 'this route usually takes 14 minutes'.
 
-    Route statistics are computed out-of-fold for the `fit` rows (each fitting month is
-    encoded with the other fitting months) and from all `fit` rows for every other row,
-    so no trip ever sees its own duration.
+    fit            learns the route, borough-pair, time and month statistics of the training trips
+    transform      looks them up for any trips, so a fitted pipeline can predict new trips
+    fit_transform  encodes the training trips out-of-fold, so no trip sees its own duration:
+                   route and time statistics of each month come from the other months, the
+                   month slowdown of each random fold from the other folds
+    columns        the features to return (all 13 by default; a subset after feature selection,
+                   where 'hour_slowdown' replaces 'hour_week_slowdown' when weekday is not kept)
     """
-    pickup = trips.tpep_pickup_datetime
-    hour = pickup.dt.hour
-    weekday = pickup.dt.dayofweek
-    hour_of_week = weekday * 24 + hour
-    route = trips.PULocationID.astype(str) + ">" + trips.DOLocationID.astype(str)
 
-    # The slowdown is per hour of the week, or per hour of the day when only that is requested.
-    by_hour_of_day = columns is not None and "hour_slowdown" in columns
-    time_slot = hour if by_hour_of_day else hour_of_week
-    borough_pair = trips.PU_borough + ">" + trips.DO_borough
+    def __init__(self, columns: list[str] | None = None):
+        self.columns = columns
 
-    # Out-of-fold: each fitting month is encoded with statistics from the other fitting months.
-    month = trips.month.to_numpy()
-    blocks = []
-    for m in np.unique(month[fit]):
-        held_out = fit & (month == m)
-        blocks.append((fit & ~held_out, held_out))
-    # Every other row is encoded with all fitting rows.
-    blocks.append((fit, ~fit))
+    def by_hour_of_day(self) -> bool:
+        return self.columns is not None and "hour_slowdown" in self.columns
 
-    typical = np.empty(len(trips))
-    familiarity = np.empty(len(trips))
-    slowdown = np.empty(len(trips))
-    for fit_rows, apply_rows in blocks:
-        encoded = route_encodings(trips, route, borough_pair, time_slot, fit_rows, apply_rows)
-        typical[apply_rows], familiarity[apply_rows], slowdown[apply_rows] = encoded
+    def fit(self, X, y):
+        duration = pd.Series(np.asarray(y, dtype=float), index=X.index)
+        self.statistics_ = learn_statistics(X, duration, self.by_hour_of_day())
+        return self
 
-    # Assemble the 13 features, each with its plain-language meaning.
-    is_working_day = weekday < 5
-    touches_airport = trips.PULocationID.isin(config.AIRPORT_ZONES) | trips.DOLocationID.isin(config.AIRPORT_ZONES)
-    rate_code = trips.RatecodeID.fillna(-1).astype(int)
+    def transform(self, X):
+        encoded = apply_statistics(X, self.statistics_, self.by_hour_of_day())
+        return self.assemble(X, encoded)
 
-    features = pd.DataFrame(index=trips.index)
-    features["route_typical_min"] = typical          # this route usually takes X minutes
-    features["route_familiarity_log"] = familiarity  # how many past trips that estimate rests on
-    if by_hour_of_day:
-        features["hour_slowdown"] = slowdown         # at this hour of the day, trips take X times the usual
-    else:
-        features["hour_week_slowdown"] = slowdown    # at this hour of the week, trips take X times the usual
-    if columns is None or "month_slowdown" in columns:
-        features["month_slowdown"] = month_slowdown(trips, route, fit)  # in this month, trips take X times the usual
-    features["borough_pair"] = borough_pair.astype("category")      # e.g. Queens>Manhattan
-    features["airport_trip"] = touches_airport.astype("int8")
-    features["same_zone"] = (trips.PULocationID == trips.DOLocationID).astype("int8")
-    features["rate_code"] = as_category(rate_code)  # e.g. JFK flat fare
-    features["passenger_count"] = trips.passenger_count.fillna(-1)
-    features["rush_hour"] = (is_working_day & hour.isin([7, 8, 9, 16, 17, 18])).astype("int8")
-    features["night"] = ((hour >= 22) | (hour < 6)).astype("int8")
-    features["weekend"] = (~is_working_day).astype("int8")
-    features["holiday"] = is_holiday(pickup).astype("int8")
+    def fit_transform(self, X, y=None):
+        duration = pd.Series(np.asarray(y, dtype=float), index=X.index)
+        hour_of_day = self.by_hour_of_day()
+        encoded = pd.DataFrame(index=X.index, columns=["typical", "familiarity", "slot_slowdown", "month_slowdown"],
+                               dtype=float)
 
-    # Only the selected columns, when feature selection has run.
-    if columns is not None:
-        features = features[columns]
-    return features
+        # Route and time statistics: each month encoded with the other months.
+        month = X.month.to_numpy()
+        for m in np.unique(month):
+            held_out = month == m
+            statistics = learn_statistics(X[~held_out], duration[~held_out], hour_of_day)
+            part = apply_statistics(X[held_out], statistics, hour_of_day)
+            encoded.loc[held_out, ["typical", "familiarity", "slot_slowdown"]] = part[["typical", "familiarity", "slot_slowdown"]].to_numpy()
+
+        # Month slowdown: a month's factor must come from that month, so folds are random, not months.
+        fold = month_folds(X.index)
+        for k in range(MONTH_SLOWDOWN_FOLDS):
+            held_out = fold == k
+            statistics = learn_statistics(X[~held_out], duration[~held_out], hour_of_day)
+            encoded.loc[held_out, "month_slowdown"] = apply_statistics(X[held_out], statistics, hour_of_day)["month_slowdown"].to_numpy()
+
+        # Statistics from all training trips, for every later transform.
+        self.fit(X, y)
+        return self.assemble(X, encoded)
+
+    def assemble(self, trips: pd.DataFrame, encoded: pd.DataFrame) -> pd.DataFrame:
+        """The 13 features, each with its plain-language meaning, or the selected subset."""
+        pickup = trips.tpep_pickup_datetime
+        hour = pickup.dt.hour
+        is_working_day = pickup.dt.dayofweek < 5
+        touches_airport = trips.PULocationID.isin(config.AIRPORT_ZONES) | trips.DOLocationID.isin(config.AIRPORT_ZONES)
+        rate_code = trips.RatecodeID.fillna(-1).astype(int)
+        slot_name = "hour_slowdown" if self.by_hour_of_day() else "hour_week_slowdown"
+
+        features = pd.DataFrame(index=trips.index)
+        features["route_typical_min"] = encoded.typical                # this route usually takes X minutes
+        features["route_familiarity_log"] = encoded.familiarity        # how many past trips that estimate rests on
+        features[slot_name] = encoded.slot_slowdown                    # at this hour, trips take X times the usual
+        features["month_slowdown"] = encoded.month_slowdown            # in this month, trips take X times the usual
+        features["borough_pair"] = borough_pair_key(trips).astype("category")  # e.g. Queens>Manhattan
+        features["airport_trip"] = touches_airport.astype("int8")
+        features["same_zone"] = (trips.PULocationID == trips.DOLocationID).astype("int8")
+        features["rate_code"] = as_category(rate_code)                 # e.g. JFK flat fare
+        features["passenger_count"] = trips.passenger_count.fillna(-1)
+        features["rush_hour"] = (is_working_day & hour.isin([7, 8, 9, 16, 17, 18])).astype("int8")
+        features["night"] = ((hour >= 22) | (hour < 6)).astype("int8")
+        features["weekend"] = (~is_working_day).astype("int8")
+        features["holiday"] = is_holiday(pickup).astype("int8")
+
+        if self.columns is not None:
+            features = features[self.columns]
+        return features
+
+
+# Every feature set compared in the study, by the name used in all tables.
+FEATURE_SETS = ["Raw (timestamp as a number)", "Raw + parsed calendar", "Standard engineered",
+                "Standard filtered", "Explainable engineered", "Explainable filtered"]
+
+
+def feature_set(name: str):
+    """A fresh, unfitted transformer for one of the FEATURE_SETS."""
+    if name == "Raw (timestamp as a number)":
+        return raw_transformer(parse_calendar=False)
+    if name == "Raw + parsed calendar":
+        return raw_transformer(parse_calendar=True)
+    if name == "Standard engineered":
+        return standard_transformer()
+    if name == "Standard filtered":
+        return standard_transformer(selected_columns()["standard_kept"])
+    if name == "Explainable engineered":
+        return ExplainableFeatures()
+    if name == "Explainable filtered":
+        return ExplainableFeatures(selected_columns()["explainable"])
+    raise ValueError(f"Unknown feature set: {name}")

@@ -1,4 +1,4 @@
-"""Model fitting and evaluation shared by all experiments."""
+"""Models as scikit-learn Pipelines (feature set -> estimator), and their evaluation."""
 
 import re
 
@@ -6,8 +6,12 @@ import joblib
 import lightgbm as lgb
 import numpy as np
 import pandas as pd
+from scipy.stats import bootstrap
+from sklearn.compose import TransformedTargetRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.metrics import mean_absolute_error, mean_squared_error, r2_score
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import FunctionTransformer
 
 from . import config
 
@@ -43,30 +47,31 @@ def new_model(seed: int, n_trees: int = LGBM_PARAMS["n_estimators"]) -> lgb.LGBM
     return lgb.LGBMRegressor(**params, learning_rate=LEARNING_RATE, random_state=seed)
 
 
-def fit_lgbm(x: pd.DataFrame, y: np.ndarray, train: np.ndarray, valid: np.ndarray,
-             seed: int = config.SEED) -> lgb.LGBMRegressor:
-    """LightGBM with L1 loss, early-stopped on the `valid` rows."""
-    x_train, y_train = x[train], y[train]
-    x_valid, y_valid = x[valid], y[valid]
+def lgbm_pipeline(features, seed: int = config.SEED, n_trees: int = LGBM_PARAMS["n_estimators"]) -> Pipeline:
+    """A feature set followed by LightGBM: the model that is trained, saved and deployed."""
+    return Pipeline([("features", features), ("model", new_model(seed, n_trees))])
+
+
+def fit_early_stopped(pipeline: Pipeline, trips: pd.DataFrame, y: np.ndarray, train: np.ndarray,
+                      valid: np.ndarray) -> Pipeline:
+    """Fit a feature -> LightGBM pipeline on the `train` rows, with early stopping on the `valid` rows.
+
+    LightGBM needs the validation rows already transformed, which Pipeline.fit cannot pass on,
+    so the two steps are fitted in turn; the result is an ordinary fitted Pipeline.
+    """
+    features, model = pipeline.named_steps["features"], pipeline.named_steps["model"]
+    x_train = features.fit_transform(trips[train], y[train])  # out-of-fold for target statistics
+    x_valid = features.transform(trips[valid])
 
     early_stopping = lgb.early_stopping(EARLY_STOPPING_ROUNDS, verbose=False)
-    model = new_model(seed)
-    model.fit(x_train, y_train, eval_X=(x_valid,), eval_y=(y_valid,), eval_metric="l1",
+    model.fit(x_train, y[train], eval_X=(x_valid,), eval_y=(y[valid],), eval_metric="l1",
               callbacks=[early_stopping])
-    return model
+    return pipeline
 
 
-def fit_lgbm_fixed(x: pd.DataFrame, y: np.ndarray, train: np.ndarray, n_trees: int,
-                   seed: int = config.SEED) -> lgb.LGBMRegressor:
-    """LightGBM trained on all `train` rows with a fixed number of trees."""
-    model = new_model(seed, n_trees)
-    model.fit(x[train], y[train])
-    return model
-
-
-def cached_lgbm(name: str, x: pd.DataFrame, y: np.ndarray, train: np.ndarray, valid: np.ndarray,
-                seed: int = config.SEED):
-    """Like fit_lgbm, but reuses a model saved in artifacts/models/ by an earlier run.
+def cached_pipeline(name: str, features, trips: pd.DataFrame, y: np.ndarray, train: np.ndarray,
+                    valid: np.ndarray, seed: int = config.SEED) -> Pipeline:
+    """Like fit_early_stopped, but reuses a pipeline saved in artifacts/models/ by an earlier run.
 
     Run `make clean-models` after changing data, features or parameters.
     """
@@ -75,10 +80,10 @@ def cached_lgbm(name: str, x: pd.DataFrame, y: np.ndarray, train: np.ndarray, va
     if path.exists():
         return joblib.load(path)
 
-    model = fit_lgbm(x, y, train, valid, seed)
+    pipeline = fit_early_stopped(lgbm_pipeline(features, seed), trips, y, train, valid)
     config.MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    joblib.dump(model, path)
-    return model
+    joblib.dump(pipeline, path)
+    return pipeline
 
 
 def regression_metrics(y_true, y_pred) -> dict:
@@ -93,20 +98,20 @@ def paired_bootstrap_mae(errors: np.ndarray, reference_errors: np.ndarray, day: 
     """95% interval of MAE minus the reference's MAE, on the same test trips.
 
     Trips of the same day share traffic and weather, so whole days are resampled (a cluster
-    bootstrap), not single trips.
+    bootstrap), not single trips: each day contributes its summed difference and its trip count.
     """
     difference = pd.Series(np.abs(errors) - np.abs(reference_errors)).groupby(day)
     day_sum = difference.sum().to_numpy()
     day_count = difference.size().to_numpy()
 
-    # Each resample draws as many days as the test year has, with replacement.
-    rng = np.random.default_rng(seed)
-    picks = rng.integers(0, len(day_sum), size=(resamples, len(day_sum)))
-    resampled = day_sum[picks].sum(axis=1) / day_count[picks].sum(axis=1)
+    def mae_difference(sums, counts, axis=-1):
+        return sums.sum(axis=axis) / counts.sum(axis=axis)
 
-    low, high = np.percentile(resampled, [2.5, 97.5])
-    observed = day_sum.sum() / day_count.sum()
-    return {"MAE_difference": float(observed), "ci_low": float(low), "ci_high": float(high)}
+    result = bootstrap((day_sum, day_count), mae_difference, paired=True, vectorized=True,
+                       n_resamples=resamples, method="percentile", random_state=np.random.default_rng(seed))
+    observed = mae_difference(day_sum, day_count)
+    interval = result.confidence_interval
+    return {"MAE_difference": float(observed), "ci_low": float(interval.low), "ci_high": float(interval.high)}
 
 
 def log_linear_design(features: pd.DataFrame) -> pd.DataFrame:
@@ -138,8 +143,16 @@ def log_linear_bounds(features: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
     return np.array(lower, dtype=float), np.array(upper, dtype=float)
 
 
-def fit_log_linear(features: pd.DataFrame, y: np.ndarray, train: np.ndarray) -> LinearRegression:
-    """duration = typical^a * slowdowns^b * exp(flags), fitted by least squares on log(duration)."""
-    design = log_linear_design(features)
-    log_duration = np.log(y)
-    return LinearRegression().fit(design[train], log_duration[train])
+def exp_clipped(log_minutes: np.ndarray) -> np.ndarray:
+    """Back to minutes, within the duration bounds (a private model's raw output can be extreme)."""
+    return np.exp(np.clip(log_minutes, 0.0, np.log(config.MAX_DURATION_MIN)))
+
+
+def glass_box(features, regressor=None, clip_predictions: bool = False) -> Pipeline:
+    """duration = typical^a * slowdowns^b * exp(flags): explainable features -> log-linear design ->
+    least squares on log(duration), predictions turned back into minutes."""
+    target = TransformedTargetRegressor(regressor=regressor or LinearRegression(), func=np.log,
+                                        inverse_func=exp_clipped if clip_predictions else np.exp,
+                                        check_inverse=False)
+    return Pipeline([("features", features), ("design", FunctionTransformer(log_linear_design)),
+                     ("model", target)])

@@ -12,7 +12,9 @@ at least MAX_REDUNDANCY of its information; otherwise it is kept.
 
 import numpy as np
 import pandas as pd
+from scipy.stats import entropy
 from sklearn.feature_selection import mutual_info_regression
+from sklearn.metrics import mutual_info_score
 
 from . import config
 
@@ -31,25 +33,15 @@ def as_codes(values: pd.Series) -> np.ndarray:
     return binned.fillna(-1).astype(int).to_numpy()
 
 
-def entropy(codes: np.ndarray) -> float:
-    """Shannon entropy of a discrete variable, in nats."""
-    counts = np.unique(codes, return_counts=True)[1]
-    p = counts / counts.sum()
-    return float(-(p * np.log(p)).sum())
-
-
 def shared_information(a: np.ndarray, b: np.ndarray) -> float:
     """Share of a's information that b also carries: I(a; b) / H(a), between 0 and 1.
 
     It is 1 when b determines a (e.g. a zone name given the zone ID), 0 when they are independent.
     """
-    h_a = entropy(a)
+    h_a = entropy(np.unique(a, return_counts=True)[1])
     if h_a == 0:
         return 1.0
-    # Joint entropy from the pair of codes, combined into one code.
-    joint = a.astype(np.int64) * (int(b.max()) + 2) + (b.astype(np.int64) + 1)
-    mutual = h_a + entropy(b) - entropy(joint)
-    return float(np.clip(mutual / h_a, 0.0, 1.0))
+    return float(np.clip(mutual_info_score(a, b) / h_a, 0.0, 1.0))
 
 
 def relevance(x: pd.DataFrame, y: np.ndarray) -> pd.DataFrame:

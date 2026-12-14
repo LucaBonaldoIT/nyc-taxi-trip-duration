@@ -17,8 +17,9 @@ and artifacts/figures/error_risk_maps.pdf, shap_under_protection.pdf
 
 import numpy as np
 import pandas as pd
-from diffprivlib.accountant import BudgetAccountant
 from diffprivlib.models import LinearRegression as DPLinearRegression
+from sklearn.compose import TransformedTargetRegressor
+from sklearn.linear_model import LinearRegression
 
 from taxi_duration import config, features, modeling, plots, privacy
 from taxi_duration import explainability as xai
@@ -150,13 +151,15 @@ def k_anonymity_utility(trips: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame
 
     rows, shap_table = [], []
     for name, hours, space, k, retained in releases:
+        # The explainable pipeline, refitted on the generalised and suppressed training trips.
         release = privacy.generalise(trips, hours, space)
-        x = features.explainable_features(release, retained)
-        model = modeling.fit_lgbm_fixed(x, y, retained, n_trees)
-        prediction = model.predict(x[test])
+        pipeline = modeling.lgbm_pipeline(features.feature_set("Explainable engineered"), n_trees=n_trees)
+        pipeline.fit(release[retained], y[retained])
+        prediction = pipeline.predict(release[test])
 
         # Explanation of the protected model: share of attribution per feature.
-        shap = xai.mean_abs_shap(model, x.iloc[shap_rows])
+        x_shap = pipeline.named_steps["features"].transform(release.iloc[shap_rows])
+        shap = xai.mean_abs_shap(pipeline.named_steps["model"], x_shap)
         share = (shap / shap.sum()).sort_values(ascending=False)
         features_for_80pct = int((share.cumsum() < 0.8).sum() + 1)
         for feature, value in share.items():
@@ -180,48 +183,39 @@ def differential_privacy(trips: pd.DataFrame) -> pd.DataFrame:
     """Glass-box log-linear models trained with diffprivlib at several privacy budgets.
 
     Two glass boxes: on all explainable features, and on the filtered ones (fewer coefficients
-    need less noise). Caveat: the route, hour and month statistics feeding the models are not
-    computed under DP.
+    need less noise). Each private regression fits log(duration) like the ordinary glass box;
+    the feature step is fitted once per glass box and shared by all its models. Caveat: the
+    route, hour and month statistics feeding the models are not computed under DP.
     """
     y = trips.duration.to_numpy()
     masks = final_masks(trips)
     train, test = masks["fit"], masks["test"]
     log_duration_bounds = (0.0, np.log(config.MAX_DURATION_MIN))
-    log_y_train = np.log(y[train])
-
-    # The accountant tracks the total budget spent by all releases on the same people.
-    glass_boxes = {
-        "all explainable": features.explainable_features(trips, train),
-        "filtered": features.explainable_features(trips, train, features.selected_columns()["explainable"]),
-    }
-    accountant = BudgetAccountant(epsilon=len(glass_boxes) * DP_SEEDS * sum(EPSILONS) + 1e-6)
 
     rows = []
-    for inputs, explainable in glass_boxes.items():
-        design = modeling.log_linear_design(explainable)
-        coefficients = design.shape[1]
+    for inputs, name in [("all explainable", "Explainable engineered"), ("filtered", "Explainable filtered")]:
+        feature_step = features.feature_set(name)
+        design_train = modeling.log_linear_design(feature_step.fit_transform(trips[train], y[train]))
+        design_test = modeling.log_linear_design(feature_step.transform(trips[test]))
+        coefficients = design_train.shape[1]
 
         # DP needs public bounds on every input and on the target (log minutes).
-        lower, upper = modeling.log_linear_bounds(explainable)
+        lower, upper = modeling.log_linear_bounds(design_train)
 
-        # Non-private reference.
-        ols = modeling.fit_log_linear(explainable, y, train)
-        ols_prediction = np.exp(ols.predict(design[test]))
-        rows.append({"inputs": inputs, "coefficients": coefficients, "model": "Ordinary least squares",
-                     "epsilon": np.nan, "seed": np.nan, **modeling.regression_metrics(y[test], ols_prediction)})
-
-        x_train = design[train].to_numpy()
-        x_test = design[test].to_numpy()
+        # Non-private reference, then private ones, all on log(duration) with minutes out.
+        models = [("Ordinary least squares", np.nan, np.nan, LinearRegression(), np.exp)]
         for epsilon in EPSILONS:
             for seed in range(DP_SEEDS):
-                dp = DPLinearRegression(epsilon=epsilon, bounds_X=(lower, upper), bounds_y=log_duration_bounds,
-                                        random_state=seed, accountant=accountant)
-                dp.fit(x_train, log_y_train)
-                log_prediction = np.clip(dp.predict(x_test), *log_duration_bounds)
-                rows.append({"inputs": inputs, "coefficients": coefficients, "model": "DP linear regression",
-                             "epsilon": epsilon, "seed": seed,
-                             **modeling.regression_metrics(y[test], np.exp(log_prediction))})
-    print(f"Total epsilon spent: {accountant.total()[0]:.2f}")
+                private = DPLinearRegression(epsilon=epsilon, bounds_X=(lower, upper), bounds_y=log_duration_bounds,
+                                             random_state=seed)
+                models.append(("DP linear regression", epsilon, seed, private, modeling.exp_clipped))
+
+        for label, epsilon, seed, regressor, to_minutes in models:
+            model = TransformedTargetRegressor(regressor=regressor, func=np.log, inverse_func=to_minutes,
+                                               check_inverse=False)
+            model.fit(design_train, y[train])
+            rows.append({"inputs": inputs, "coefficients": coefficients, "model": label, "epsilon": epsilon,
+                         "seed": seed, **modeling.regression_metrics(y[test], model.predict(design_test))})
     return pd.DataFrame(rows)
 
 

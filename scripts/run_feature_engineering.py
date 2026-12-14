@@ -10,7 +10,8 @@ Outputs (artifacts/tables/):
   feature_engineering_cv.csv         every fold of every feature set
   feature_engineering_by_month.csv   test MAE per month of the test year
   feature_engineering_bootstrap.csv  test MAE difference against the raw baseline, 95% interval
-Also caches the final models in artifacts/models/ for run_explainability.py.
+Each model is a scikit-learn Pipeline (feature set -> LightGBM); the final pipelines are cached
+in artifacts/models/ for run_explainability.py and can predict new trips directly.
 """
 
 import numpy as np
@@ -21,58 +22,20 @@ from taxi_duration.artifacts import save_table
 from taxi_duration.data import final_masks, fold_masks, load_trips
 
 
-# Feature builders: (trips, rows the target statistics may be learned from) -> features.
-def raw_timestamp(trips, fit):
-    return features.raw_features(trips, parse_calendar=False)
+def cross_validate(name, trips, y) -> list[dict]:
+    """Expanding-window folds on the training year; a fresh pipeline is fitted inside each fold.
 
-
-def raw_calendar(trips, fit):
-    return features.raw_features(trips, parse_calendar=True)
-
-
-def standard(trips, fit):
-    return features.standard_features(trips)
-
-
-def standard_filtered(trips, fit):
-    """The standard features kept by the filter of run_feature_selection.py."""
-    kept = features.selected_columns()["standard_kept"]
-    return features.standard_features(trips)[kept]
-
-
-def explainable(trips, fit):
-    """The 13 explainable features (the main set)."""
-    return features.explainable_features(trips, fit)
-
-
-def explainable_filtered(trips, fit):
-    """The explainable features built only from the information the filter kept."""
-    return features.explainable_features(trips, fit, features.selected_columns()["explainable"])
-
-
-FEATURE_SETS = {
-    "Raw (timestamp as a number)": raw_timestamp,
-    "Raw + parsed calendar": raw_calendar,
-    "Standard engineered": standard,
-    "Standard filtered": standard_filtered,
-    "Explainable engineered": explainable,
-    "Explainable filtered": explainable_filtered,
-}
-
-
-def cross_validate(name, build, trips, y) -> list[dict]:
-    """Expanding-window folds on the training year; features are rebuilt inside each fold.
-
-    The number of trees is chosen on a holdout of the fold's training months, so the
-    validation month only reports the error and never tunes the model.
+    The feature statistics are learned on the fold's training rows only, and the number of trees
+    is chosen on a holdout of them, so the validation month only reports the error.
     """
     rows = []
     for train_months, valid_month in config.CV_FOLDS:
         masks = fold_masks(trips, train_months, valid_month)
-        x = build(trips, masks["fit"])  # target statistics from the fold's training rows only
-        model = modeling.fit_lgbm(x, y, masks["fit"], masks["holdout"])
-        prediction = model.predict(x[masks["valid"]])
-        rows.append({"features": name, "valid_month": valid_month, "trees": model.best_iteration_,
+        pipeline = modeling.lgbm_pipeline(features.feature_set(name))
+        pipeline = modeling.fit_early_stopped(pipeline, trips, y, masks["fit"], masks["holdout"])
+        prediction = pipeline.predict(trips[masks["valid"]])
+        rows.append({"features": name, "valid_month": valid_month,
+                     "trees": pipeline.named_steps["model"].best_iteration_,
                      **modeling.regression_metrics(y[masks["valid"]], prediction)})
         print(rows[-1], flush=True)
     return rows
@@ -106,26 +69,28 @@ def main() -> None:
     record("Training median (no features)", 0, np.full(test.sum(), np.median(y[fit])))
 
     # Same model and protocol for every feature set; only the inputs change.
-    for name, build in FEATURE_SETS.items():
-        cv = pd.DataFrame(cross_validate(name, build, trips, y))
+    for name in features.FEATURE_SETS:
+        cv = pd.DataFrame(cross_validate(name, trips, y))
         folds.append(cv)
 
-        # Final features: statistics from the fit rows; the holdout only chooses the trees.
-        x = build(trips, fit)
-        model = modeling.cached_lgbm(name, x, y, fit, holdout)
-        record(name, x.shape[1], model.predict(x[test]), cv, trees=model.best_iteration_)
+        # Final pipeline: statistics from the fit rows; the holdout only chooses the trees.
+        pipeline = modeling.cached_pipeline(name, features.feature_set(name), trips, y, fit, holdout)
+        model = pipeline.named_steps["model"]
+        record(name, model.n_features_in_, pipeline.predict(trips[test]), cv, trees=model.best_iteration_)
 
     # Glass-box references built only from explainable features: all 13, and the filtered ones.
-    for suffix, build in [("", explainable), (", filtered", explainable_filtered)]:
-        x = build(trips, fit)
-        slowdowns = [column for column in x.columns if column.endswith("slowdown")]
-        formula = x.route_typical_min * x[slowdowns].prod(axis=1)
-        record(f"Formula: typical x slowdowns (no model){suffix}", 1 + len(slowdowns), formula.to_numpy()[test])
-        linear = modeling.fit_log_linear(x, y, fit)
-        design = modeling.log_linear_design(x)
-        n_coefficients = design.shape[1]
+    for suffix, name in [("", "Explainable engineered"), (", filtered", "Explainable filtered")]:
+        glass_box = modeling.glass_box(features.feature_set(name)).fit(trips[fit], y[fit])
+
+        # Typical duration times the slowdowns, without any model.
+        x_test = glass_box.named_steps["features"].transform(trips[test])
+        slowdowns = [column for column in x_test.columns if column.endswith("slowdown")]
+        formula = x_test.route_typical_min * x_test[slowdowns].prod(axis=1)
+        record(f"Formula: typical x slowdowns (no model){suffix}", 1 + len(slowdowns), formula.to_numpy())
+
+        n_coefficients = len(modeling.log_linear_columns(x_test))
         record(f"Log-linear model ({n_coefficients} coefficients){suffix}", n_coefficients,
-               np.exp(linear.predict(design[test])))
+               glass_box.predict(trips[test]))
 
     # Is each difference from the raw baseline larger than chance? Paired bootstrap over test days.
     reference = "Raw + parsed calendar"
