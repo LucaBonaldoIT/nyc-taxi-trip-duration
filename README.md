@@ -6,6 +6,9 @@ Predicting NYC Yellow Taxi trip duration at pickup, with a focus on how **featur
 - **Paper:** [`latex/paper.pdf`](latex/paper.pdf)
 - **Slides:** [`slides/slides.pdf`](slides/slides.pdf)
 - **Guide** explaining every part of the paper in depth: [`docs/guide.pdf`](docs/guide.pdf)
+- **Notebooks** with every table and figure, already computed: [`notebooks/`](notebooks/), one per step
+  (data understanding, feature selection and engineering, explainability, privacy). They load the saved
+  results in `artifacts/`, so they open instantly without downloading the data.
 
 ## Repository structure
 
@@ -22,6 +25,7 @@ Predicting NYC Yellow Taxi trip duration at pickup, with a focus on how **featur
 │   ├── plots.py             figures for paper and slides
 │   └── artifacts.py         writing results to artifacts/
 ├── scripts/                 one entry point per experiment
+├── notebooks/               one notebook per step, with the saved results already displayed
 ├── tests/                   unit tests (reversal records, out-of-fold encoding, feature selection)
 ├── artifacts/
 │   ├── tables/              experiment results (CSV/JSON) used by paper and slides

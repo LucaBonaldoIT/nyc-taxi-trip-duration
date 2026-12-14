@@ -35,6 +35,7 @@ plt.rcParams.update({
 def save(fig, name: str) -> None:
     config.FIGURES_DIR.mkdir(parents=True, exist_ok=True)
     fig.savefig(config.FIGURES_DIR / f"{name}.pdf", bbox_inches="tight")
+    fig.savefig(config.FIGURES_DIR / f"{name}.png", bbox_inches="tight", dpi=200)  # for the notebooks
     plt.close(fig)
 
 

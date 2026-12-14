@@ -1,13 +1,14 @@
 PYTHON ?= .venv/bin/python
 LATEXMK = latexmk -pdf -interaction=nonstopmode -outdir=build
 
-.PHONY: help setup data test experiments data-understanding feature-selection feature-engineering explainability privacy paper slides guide clean clean-models
+.PHONY: help setup data test notebooks experiments data-understanding feature-selection feature-engineering explainability privacy paper slides guide clean clean-models
 
 help:
 	@echo "make setup                create .venv and install the package"
 	@echo "make data                 download the TLC trip records into data/"
 	@echo "make test                 run the unit tests"
 	@echo "make experiments          run all experiments -> artifacts/tables/"
+	@echo "make notebooks            re-execute notebooks/ on the saved results"
 	@echo "make paper                build the paper -> latex/paper.pdf"
 	@echo "make slides               build the slides -> slides/slides.pdf"
 	@echo "make guide                build the guide -> docs/guide.pdf (explains the paper in depth)"
@@ -16,13 +17,16 @@ help:
 
 setup:
 	python3 -m venv .venv
-	$(PYTHON) -m pip install -e ".[test]"
+	$(PYTHON) -m pip install -e ".[test,notebooks]"
 
 data:
 	$(PYTHON) scripts/download_data.py
 
 test:
 	$(PYTHON) -m pytest -q tests
+
+notebooks:
+	$(PYTHON) -m jupyter nbconvert --to notebook --execute --inplace notebooks/*.ipynb
 
 experiments: data-understanding feature-selection feature-engineering explainability privacy
 
